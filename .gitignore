@@ -1,0 +1,22 @@
+# Environment and local configuration
+.env
+.env.*
+!.env.example
+
+# Go
+/backend/bin/
+/backend/vendor/
+*.test
+*.out
+
+# Node.js
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

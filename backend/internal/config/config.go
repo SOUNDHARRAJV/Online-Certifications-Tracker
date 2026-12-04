@@ -1,0 +1,105 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/joho/godotenv"
+)
+
+const defaultDBConnectTimeout = 5 * time.Second
+
+type Config struct {
+	AppPort          int
+	AppEnv           string
+	DBHost           string
+	DBPort           int
+	DBUser           string
+	DBPassword       string
+	DBName           string
+	JWTSecret        string
+	DBConnectTimeout time.Duration
+}
+
+func Load() (Config, error) {
+	if _, err := os.Stat(".env"); err == nil {
+		if err := godotenv.Load(".env"); err != nil {
+			return Config{}, fmt.Errorf("load .env file: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return Config{}, fmt.Errorf("read .env file: %w", err)
+	}
+
+	appPort, err := intEnv("APP_PORT", 8080)
+	if err != nil || appPort < 1 || appPort > 65535 {
+		return Config{}, fmt.Errorf("APP_PORT must be an integer between 1 and 65535")
+	}
+
+	dbPort, err := intEnv("DB_PORT", 3306)
+	if err != nil || dbPort < 1 || dbPort > 65535 {
+		return Config{}, fmt.Errorf("DB_PORT must be an integer between 1 and 65535")
+	}
+
+	timeout, err := durationEnv("DB_CONNECT_TIMEOUT", defaultDBConnectTimeout)
+	if err != nil || timeout <= 0 {
+		return Config{}, fmt.Errorf("DB_CONNECT_TIMEOUT must be a positive duration (for example, 5s)")
+	}
+
+	cfg := Config{
+		AppPort:          appPort,
+		AppEnv:           stringEnv("APP_ENV", "development"),
+		DBHost:           strings.TrimSpace(os.Getenv("DB_HOST")),
+		DBPort:           dbPort,
+		DBUser:           strings.TrimSpace(os.Getenv("DB_USER")),
+		DBPassword:       os.Getenv("DB_PASSWORD"),
+		DBName:           strings.TrimSpace(os.Getenv("DB_NAME")),
+		JWTSecret:        os.Getenv("JWT_SECRET"),
+		DBConnectTimeout: timeout,
+	}
+
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{"DB_HOST", cfg.DBHost},
+		{"DB_USER", cfg.DBUser},
+		{"DB_NAME", cfg.DBName},
+		{"JWT_SECRET", cfg.JWTSecret},
+	} {
+		if field.value == "" {
+			return Config{}, fmt.Errorf("%s is required", field.name)
+		}
+	}
+	if len(cfg.JWTSecret) < 32 {
+		return Config{}, fmt.Errorf("JWT_SECRET must be at least 32 bytes")
+	}
+
+	return cfg, nil
+}
+
+func intEnv(key string, fallback int) (int, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	return strconv.Atoi(value)
+}
+
+func durationEnv(key string, fallback time.Duration) (time.Duration, error) {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback, nil
+	}
+	return time.ParseDuration(value)
+}
+
+func stringEnv(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
