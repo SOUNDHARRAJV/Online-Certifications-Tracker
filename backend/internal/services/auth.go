@@ -113,7 +113,7 @@ func (s *AuthService) GetUserByID(ctx context.Context, id uint64) (*models.User,
 	if err != nil {
 		return nil, err
 	}
-	if user.Status != 1 {
+	if user == nil || user.Status != 1 {
 		return nil, repositories.ErrUserNotFound
 	}
 	return user, nil

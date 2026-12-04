@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,13 +25,20 @@ import (
 
 const handlerTestSecret = "handler-test-secret-that-is-at-least-32-bytes"
 
+var authTestMocks sync.Map
+
 func authTestDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("create SQL mock: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	mock.MatchExpectationsInOrder(false)
+	authTestMocks.Store(db, mock)
+	t.Cleanup(func() {
+		authTestMocks.Delete(db)
+		db.Close()
+	})
 	return db, mock
 }
 
@@ -49,6 +57,20 @@ func authUserRows(id uint64, name, email, passwordHash, role string, status uint
 	return sqlmock.NewRows([]string{
 		"id", "name", "email", "password_hash", "role", "created_at", "updated_at", "status",
 	}).AddRow(id, name, email, passwordHash, role, now, now, status)
+}
+
+func expectAuthenticatedUser(t *testing.T, db *sql.DB, role models.UserRole) {
+	t.Helper()
+	value, ok := authTestMocks.Load(db)
+	if !ok {
+		t.Fatal("authentication SQL mock is not registered")
+	}
+	mock := value.(sqlmock.Sqlmock)
+	mock.ExpectQuery(regexp.QuoteMeta(
+		"SELECT id, name, email, password_hash, role,\n       created_at, updated_at, status\nFROM users\nWHERE id = ?\nLIMIT 1",
+	)).
+		WithArgs(uint64(2)).
+		WillReturnRows(authUserRows(2, "Updated Student", "student@example.com", "hash", string(role), 1))
 }
 
 func performJSONRequest(router http.Handler, method, path, body string, token string) *httptest.ResponseRecorder {
@@ -212,6 +234,7 @@ func TestMeRequiresAuthenticationAndReturnsLatestSafeUser(t *testing.T) {
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, name, email, password_hash, role,\n       created_at, updated_at, status\nFROM users\nWHERE id = ?\nLIMIT 1")).
 		WithArgs(uint64(2)).
 		WillReturnRows(authUserRows(2, "Updated Student", "student@example.com", "private-hash", "student", 1))
+	expectAuthenticatedUser(t, db, models.RoleStudent)
 
 	router := authTestRouter(t, db)
 	unauthenticated := performJSONRequest(router, http.MethodGet, "/api/auth/me", "", "")

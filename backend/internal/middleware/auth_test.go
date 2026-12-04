@@ -23,7 +23,24 @@ func (unusedUsers) GetByEmail(_ context.Context, _ string) (*models.User, error)
 	return nil, nil
 }
 func (unusedUsers) GetByID(_ context.Context, _ uint64) (*models.User, error) {
+	return &models.User{ID: 17, Role: models.RoleStudent, Status: 1}, nil
+}
+
+type roleUsers struct {
+	role     models.UserRole
+	inactive bool
+}
+
+func (roleUsers) Create(_ context.Context, _ *models.User) error { return nil }
+func (roleUsers) GetByEmail(_ context.Context, _ string) (*models.User, error) {
 	return nil, nil
+}
+func (u roleUsers) GetByID(_ context.Context, id uint64) (*models.User, error) {
+	status := uint8(1)
+	if u.inactive {
+		status = 0
+	}
+	return &models.User{ID: id, Role: u.role, Status: status}, nil
 }
 
 func TestAuthenticateMiddleware(t *testing.T) {
@@ -86,11 +103,6 @@ func TestAuthenticateMiddleware(t *testing.T) {
 
 func TestRequireRoles(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	auth, err := services.NewAuthService(unusedUsers{}, middlewareTestSecret)
-	if err != nil {
-		t.Fatalf("NewAuthService(): %v", err)
-	}
-
 	tests := []struct {
 		name          string
 		role          models.UserRole
@@ -107,6 +119,10 @@ func TestRequireRoles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			auth, err := services.NewAuthService(roleUsers{role: tt.role}, middlewareTestSecret)
+			if err != nil {
+				t.Fatalf("NewAuthService(): %v", err)
+			}
 			router := gin.New()
 			registerRoleRoute := func(path string, role models.UserRole) {
 				router.GET(path, Authenticate(auth), RequireRoles(role), func(c *gin.Context) {
@@ -132,9 +148,45 @@ func TestRequireRoles(t *testing.T) {
 			}
 		})
 	}
-
 	if models.IsValidRole("invalid") {
 		t.Fatal("IsValidRole accepted an unsupported role")
+	}
+}
+
+func TestAuthenticateRejectsDisabledAccountsAndStaleRoles(t *testing.T) {
+	tests := []struct {
+		name        string
+		currentRole models.UserRole
+		inactive    bool
+	}{
+		{name: "disabled account", currentRole: models.RoleStudent, inactive: true},
+		{name: "role changed after token issue", currentRole: models.RoleMentor},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			auth, err := services.NewAuthService(
+				roleUsers{role: tt.currentRole, inactive: tt.inactive},
+				middlewareTestSecret,
+			)
+			if err != nil {
+				t.Fatalf("NewAuthService(): %v", err)
+			}
+			token, err := auth.IssueToken(&models.User{ID: 11, Role: models.RoleStudent})
+			if err != nil {
+				t.Fatalf("IssueToken(): %v", err)
+			}
+			router := gin.New()
+			router.GET("/private", Authenticate(auth), func(c *gin.Context) {
+				c.Status(http.StatusOK)
+			})
+			request := httptest.NewRequest(http.MethodGet, "/private", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401; body=%s", response.Code, response.Body)
+			}
+		})
 	}
 }
 

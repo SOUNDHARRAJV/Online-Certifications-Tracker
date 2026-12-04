@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"online-certifications-tracker/backend/internal/models"
+	"online-certifications-tracker/backend/internal/repositories"
 	"online-certifications-tracker/backend/internal/services"
 )
 
@@ -37,8 +40,29 @@ func Authenticate(auth *services.AuthService) gin.HandlerFunc {
 			return
 		}
 
-		c.Set(identityContextKey, Identity{UserID: userID, Role: claims.Role})
+		user, err := auth.GetUserByID(c.Request.Context(), userID)
+		if errors.Is(err, repositories.ErrUserNotFound) ||
+			(err == nil && (user == nil || user.Role != claims.Role)) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "Invalid or expired token"})
+			return
+		}
+		if err != nil {
+			log.Printf("validate authenticated account failed: %v", err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+			return
+		}
+		c.Set(identityContextKey, Identity{UserID: user.ID, Role: user.Role})
 		c.Next()
+	}
+}
+
+func OptionalAuthenticate(auth *services.AuthService) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if strings.TrimSpace(c.GetHeader("Authorization")) == "" {
+			c.Next()
+			return
+		}
+		Authenticate(auth)(c)
 	}
 }
 
