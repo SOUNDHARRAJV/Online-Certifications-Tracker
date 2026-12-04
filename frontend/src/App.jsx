@@ -11,18 +11,18 @@ import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { NotFoundPage } from './pages/NotFoundPage';
-import { Card } from './components/ui/Card';
-
-function RoleHomeStub({ title }) {
-  return (
-    <Card>
-      <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
-      <p className="mt-1 text-sm text-slate-500">
-        Connected and authenticated. Dashboard modules loading in Stage 10.
-      </p>
-    </Card>
-  );
-}
+import { StudentDashboardPage } from './pages/student/StudentDashboardPage';
+import { StudentCataloguePage } from './pages/student/StudentCataloguePage';
+import { StudentCertificationsPage } from './pages/student/StudentCertificationsPage';
+import { StudentEnrollmentDetailPage } from './pages/student/StudentEnrollmentDetailPage';
+import { MentorDashboardPage } from './pages/mentor/MentorDashboardPage';
+import { MentorStudentsPage } from './pages/mentor/MentorStudentsPage';
+import { MentorStudentDetailPage } from './pages/mentor/MentorStudentDetailPage';
+import { MentorVerificationCentrePage } from './pages/mentor/MentorVerificationCentrePage';
+import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
+import { AdminCertificationsPage } from './pages/admin/AdminCertificationsPage';
+import { AdminUsersPage } from './pages/admin/AdminUsersPage';
+import { AdminMentorsPage } from './pages/admin/AdminMentorsPage';
 
 export default function App() {
   return (
@@ -39,29 +39,31 @@ export default function App() {
 
             <Route element={<ProtectedRoute allowedRoles={['student']} />}>
               <Route path="/student" element={<DashboardLayout />}>
-                <Route index element={<RoleHomeStub title="Student Dashboard" />} />
-                <Route path="catalogue" element={<RoleHomeStub title="Certification Catalogue" />} />
-                <Route path="certifications" element={<RoleHomeStub title="My Certifications" />} />
+                <Route index element={<StudentDashboardPage />} />
+                <Route path="catalogue" element={<StudentCataloguePage />} />
+                <Route path="certifications" element={<StudentCertificationsPage />} />
+                <Route path="certifications/:id" element={<StudentEnrollmentDetailPage />} />
                 <Route path="profile" element={<ProfilePage />} />
               </Route>
             </Route>
 
             <Route element={<ProtectedRoute allowedRoles={['mentor']} />}>
               <Route path="/mentor" element={<DashboardLayout />}>
-                <Route index element={<RoleHomeStub title="Mentor Dashboard" />} />
-                <Route path="students" element={<RoleHomeStub title="Assigned Students" />} />
-                <Route path="verifications" element={<RoleHomeStub title="Verification Centre" />} />
+                <Route index element={<MentorDashboardPage />} />
+                <Route path="students" element={<MentorStudentsPage />} />
+                <Route path="students/:id" element={<MentorStudentDetailPage />} />
+                <Route path="verifications" element={<MentorVerificationCentrePage />} />
                 <Route path="profile" element={<ProfilePage />} />
               </Route>
             </Route>
 
             <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
               <Route path="/admin" element={<DashboardLayout />}>
-                <Route index element={<RoleHomeStub title="Admin Dashboard" />} />
-                <Route path="certifications" element={<RoleHomeStub title="Certification Administration" />} />
-                <Route path="users" element={<RoleHomeStub title="User Administration" />} />
-                <Route path="mentors" element={<RoleHomeStub title="Mentor Administration" />} />
-                <Route path="verifications" element={<RoleHomeStub title="Verification Queue" />} />
+                <Route index element={<AdminDashboardPage />} />
+                <Route path="certifications" element={<AdminCertificationsPage />} />
+                <Route path="users" element={<AdminUsersPage />} />
+                <Route path="mentors" element={<AdminMentorsPage />} />
+                <Route path="verifications" element={<MentorVerificationCentrePage />} />
                 <Route path="profile" element={<ProfilePage />} />
               </Route>
             </Route>
