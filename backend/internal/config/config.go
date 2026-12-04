@@ -35,8 +35,17 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("read .env file: %w", err)
 	}
 
-	appPort, err := intEnv("APP_PORT", 8080)
-	if err != nil || appPort < 1 || appPort > 65535 {
+	appPort, err := intEnv("APP_PORT", 0)
+	if err != nil {
+		return Config{}, fmt.Errorf("APP_PORT must be an integer between 1 and 65535")
+	}
+	if appPort == 0 {
+		appPort, err = intEnv("PORT", 8080)
+		if err != nil {
+			return Config{}, fmt.Errorf("PORT must be an integer between 1 and 65535")
+		}
+	}
+	if appPort < 1 || appPort > 65535 {
 		return Config{}, fmt.Errorf("APP_PORT must be an integer between 1 and 65535")
 	}
 

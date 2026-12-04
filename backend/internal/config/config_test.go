@@ -37,3 +37,25 @@ func TestLoadRejectsShortJWTSecret(t *testing.T) {
 		t.Fatal("Load() accepted a JWT_SECRET shorter than 32 bytes")
 	}
 }
+
+func TestLoadSupportsPortFallbackAndCORSOrigins(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("APP_PORT", "")
+	t.Setenv("PORT", "9090")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com/, https://admin.example.com ")
+	t.Setenv("DB_TLS", "true")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if cfg.AppPort != 9090 {
+		t.Fatalf("AppPort = %d, want 9090", cfg.AppPort)
+	}
+	if cfg.DBTLS != "true" {
+		t.Fatalf("DBTLS = %q, want true", cfg.DBTLS)
+	}
+	if len(cfg.CORSAllowedOrigins) != 2 || cfg.CORSAllowedOrigins[0] != "https://app.example.com" {
+		t.Fatalf("CORSAllowedOrigins = %+v, want trimmed origins", cfg.CORSAllowedOrigins)
+	}
+}

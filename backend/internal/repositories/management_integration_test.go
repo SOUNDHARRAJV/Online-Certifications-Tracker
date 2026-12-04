@@ -14,6 +14,7 @@ import (
 
 	"online-certifications-tracker/backend/internal/config"
 	"online-certifications-tracker/backend/internal/database"
+	"online-certifications-tracker/backend/internal/models"
 )
 
 func TestMySQLStage8AssignmentsAndDashboardMetrics(t *testing.T) {
@@ -101,13 +102,19 @@ VALUES (?, ?, 'not-a-login-hash', ?)`,
 	if _, err := management.CreateAssignment(ctx, secondMentorID, studentID); err != nil {
 		t.Fatalf("reassign student to second mentor: %v", err)
 	}
-	assignments, totalAssignments, err := management.ListAssignments(ctx, 10, 0)
+	assignments, totalAssignments, err := management.ListAssignments(ctx, 100, 0)
 	if err != nil {
 		t.Fatalf("list assignment history: %v", err)
 	}
-	if totalAssignments != 2 || len(assignments) != 2 ||
-		assignments[0].Active == assignments[1].Active {
-		t.Fatalf("assignment history = %+v, total %d; want one active and one ended row", assignments, totalAssignments)
+	studentAssignments := make([]models.MentorAssignment, 0, 2)
+	for _, item := range assignments {
+		if item.Student.ID == studentID {
+			studentAssignments = append(studentAssignments, item)
+		}
+	}
+	if totalAssignments < 2 || len(studentAssignments) != 2 ||
+		studentAssignments[0].Active == studentAssignments[1].Active {
+		t.Fatalf("student assignment history = %+v, total %d; want one active and one ended row", studentAssignments, totalAssignments)
 	}
 
 	for i := 1; i <= 2; i++ {
@@ -230,7 +237,7 @@ VALUES (?, 75, 'Integration progress', ?)`, pendingID, studentID); err != nil {
 		t.Fatalf("role change with active assignment = %v, want ErrUserHasAssignment", err)
 	}
 	var activeAssignmentID uint64
-	for _, assignment := range assignments {
+	for _, assignment := range studentAssignments {
 		if assignment.Active {
 			activeAssignmentID = assignment.ID
 			break
