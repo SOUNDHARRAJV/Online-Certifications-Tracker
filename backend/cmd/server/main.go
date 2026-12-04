@@ -43,6 +43,9 @@ func run() error {
 	}
 
 	router := gin.New()
+	if err := router.SetTrustedProxies(nil); err != nil {
+		return fmt.Errorf("configure trusted proxies: %w", err)
+	}
 	router.Use(gin.Logger(), gin.Recovery(), middleware.CORSWithOrigins(cfg.CORSAllowedOrigins))
 	if err := routes.Register(router, db, cfg); err != nil {
 		return err
@@ -52,6 +55,9 @@ func run() error {
 		Addr:              ":" + strconv.Itoa(cfg.AppPort),
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	serverErrors := make(chan error, 1)

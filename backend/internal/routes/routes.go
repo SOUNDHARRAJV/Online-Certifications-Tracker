@@ -3,6 +3,7 @@ package routes
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -22,10 +23,12 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	authHandler := handlers.NewAuthHandler(authService)
 
 	api := router.Group("/api")
+	api.Use(middleware.SecurityHeaders(), middleware.MaxBodyBytes(1<<20))
 	api.GET("/health", handlers.Health(db))
+	authRateLimiter := middleware.NewIPRateLimiter(20, time.Minute)
 	auth := api.Group("/auth")
-	auth.POST("/register", authHandler.Register)
-	auth.POST("/login", authHandler.Login)
+	auth.POST("/register", middleware.RateLimit(authRateLimiter), authHandler.Register)
+	auth.POST("/login", middleware.RateLimit(authRateLimiter), authHandler.Login)
 	auth.GET("/me", middleware.Authenticate(authService), authHandler.Me)
 	auth.PATCH("/me", middleware.Authenticate(authService), authHandler.UpdateMe)
 	auth.POST("/change-password", middleware.Authenticate(authService), authHandler.ChangePassword)

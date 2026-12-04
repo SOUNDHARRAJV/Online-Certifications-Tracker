@@ -36,7 +36,7 @@ export function AdminMentorsPage() {
       const [mentorsRes, studentsRes, assignmentsRes] = await Promise.all([
         managementApi.listUsers({ role: 'mentor', page: 1, page_size: 100 }),
         managementApi.listUsers({ role: 'student', page: 1, page_size: 100 }),
-        managementApi.listAssignments({ page, page_size: 20 }),
+        managementApi.listAssignments({ page, page_size: 100 }),
       ]);
       const activeMentors = (mentorsRes.users || []).filter((u) => u.status === 1);
       const activeStudents = (studentsRes.users || []).filter((u) => u.status === 1);

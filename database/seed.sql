@@ -5,13 +5,13 @@ USE online_certifications_tracker;
 START TRANSACTION;
 
 INSERT INTO users (id, name, email, password_hash, role) VALUES
-  (1, 'Avery Admin', 'avery.admin@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'admin'),
-  (2, 'Jordan Admin', 'jordan.admin@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'admin'),
-  (3, 'Morgan Mentor', 'morgan.mentor@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'mentor'),
-  (4, 'Riley Mentor', 'riley.mentor@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'mentor'),
-  (5, 'Casey Student', 'casey.student@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'student'),
-  (6, 'Taylor Student', 'taylor.student@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'student'),
-  (7, 'Quinn Student', 'quinn.student@example.test', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 'student');
+  (1, 'Avery Admin', 'avery.admin@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'admin'),
+  (2, 'Jordan Admin', 'jordan.admin@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'admin'),
+  (3, 'Morgan Mentor', 'morgan.mentor@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'mentor'),
+  (4, 'Riley Mentor', 'riley.mentor@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'mentor'),
+  (5, 'Casey Student', 'casey.student@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'student'),
+  (6, 'Taylor Student', 'taylor.student@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'student'),
+  (7, 'Quinn Student', 'quinn.student@example.test', '$2a$10$rYVzV.gTdj/yIzVJEu5s3OLWzaneyYiuUIm.vf5MAdTN3GUk9CHoe', 'student');
 
 INSERT INTO mentor_student_mapping (mentor_id, student_id) VALUES
   (3, 5),
