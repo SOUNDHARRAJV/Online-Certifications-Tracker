@@ -63,6 +63,20 @@ func (h *EnrollmentHandler) ListMe(c *gin.Context) {
 	h.list(c, false)
 }
 
+func (h *EnrollmentHandler) StudentDashboard(c *gin.Context) {
+	identity, _ := middleware.CurrentIdentity(c)
+	dashboard, activity, err := h.enrollments.StudentDashboard(c.Request.Context(), identity.UserID)
+	if err != nil {
+		log.Printf("load student dashboard failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"dashboard":       dashboard,
+		"recent_activity": activity,
+	})
+}
+
 func (h *EnrollmentHandler) History(c *gin.Context) {
 	h.list(c, true)
 }

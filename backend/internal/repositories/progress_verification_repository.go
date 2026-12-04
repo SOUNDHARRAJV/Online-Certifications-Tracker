@@ -240,6 +240,35 @@ func (r *EnrollmentRepository) GetVerification(ctx context.Context, id uint64) (
 	return verification, nil
 }
 
+func (r *EnrollmentRepository) ListEnrollmentVerifications(ctx context.Context, enrollmentID uint64) ([]models.VerificationHistoryItem, error) {
+	rows, err := r.db.QueryContext(ctx, verificationHistorySelect+`
+WHERE v.enrollment_id = ?
+ORDER BY v.submitted_at DESC, v.id DESC`, enrollmentID)
+	if err != nil {
+		return nil, fmt.Errorf("list enrollment verifications: %w", err)
+	}
+	defer rows.Close()
+	return scanVerificationHistoryItems(rows)
+}
+
+func (r *EnrollmentRepository) ListVerificationHistory(ctx context.Context, mentorID uint64, admin bool) ([]models.VerificationHistoryItem, error) {
+	query := verificationHistorySelect + ` WHERE v.submission_status IN ('approved', 'rejected')`
+	args := []any{}
+	if !admin {
+		query += ` AND EXISTS (
+SELECT 1 FROM mentor_student_mapping m
+WHERE m.mentor_id = ? AND m.student_id = v.student_id AND m.status = 1)`
+		args = append(args, mentorID)
+	}
+	query += ` ORDER BY COALESCE(v.decided_at, v.submitted_at) DESC, v.id DESC LIMIT 100`
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list verification history: %w", err)
+	}
+	defer rows.Close()
+	return scanVerificationHistoryItems(rows)
+}
+
 func (r *EnrollmentRepository) DecideVerification(
 	ctx context.Context,
 	id, reviewerID uint64,
@@ -415,4 +444,49 @@ func nullableDBString(value string) any {
 		return nil
 	}
 	return value
+}
+
+const verificationHistorySelect = `
+SELECT v.id, v.enrollment_id, v.student_id, u.name, u.email,
+       c.id, c.title, c.provider,
+       v.proof_url, v.proof_reference, v.submission_status,
+       v.reviewer_id, reviewer.name, v.submitted_at, v.decided_at, v.rejection_reason
+FROM certification_verifications v
+JOIN users u ON u.id = v.student_id
+JOIN certification_enrollments e ON e.id = v.enrollment_id
+JOIN certifications c ON c.id = e.certification_id
+LEFT JOIN users reviewer ON reviewer.id = v.reviewer_id`
+
+func scanVerificationHistoryItems(rows *sql.Rows) ([]models.VerificationHistoryItem, error) {
+	items := make([]models.VerificationHistoryItem, 0)
+	for rows.Next() {
+		var item models.VerificationHistoryItem
+		var proofURL, proofReference, reviewerName, rejectionReason sql.NullString
+		var reviewerID sql.NullInt64
+		var decidedAt sql.NullTime
+		if err := rows.Scan(
+			&item.ID, &item.EnrollmentID, &item.StudentID, &item.StudentName, &item.StudentEmail,
+			&item.CertificationID, &item.CertificationTitle, &item.CertificationProvider,
+			&proofURL, &proofReference, &item.Status,
+			&reviewerID, &reviewerName, &item.SubmittedAt, &decidedAt, &rejectionReason,
+		); err != nil {
+			return nil, fmt.Errorf("scan verification history item: %w", err)
+		}
+		item.ProofURL = proofURL.String
+		item.ProofReference = proofReference.String
+		item.ReviewerName = reviewerName.String
+		item.RejectionReason = rejectionReason.String
+		if reviewerID.Valid {
+			id := uint64(reviewerID.Int64)
+			item.ReviewerID = &id
+		}
+		if decidedAt.Valid {
+			item.DecidedAt = &decidedAt.Time
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate verification history: %w", err)
+	}
+	return items, nil
 }

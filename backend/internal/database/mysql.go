@@ -39,6 +39,9 @@ func Connect(cfg config.Config) (*sql.DB, error) {
 		Timeout:   cfg.DBConnectTimeout,
 		ParseTime: true,
 	}
+	if cfg.DBTLS != "" && cfg.DBTLS != "false" {
+		driverConfig.TLSConfig = cfg.DBTLS
+	}
 
 	db, err := sql.Open("mysql", driverConfig.FormatDSN())
 	if err != nil {

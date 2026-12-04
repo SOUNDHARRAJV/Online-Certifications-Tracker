@@ -23,6 +23,8 @@ type ProgressVerificationStore interface {
 	ListPendingVerifications(context.Context, uint64, bool) ([]models.Verification, error)
 	GetVerification(context.Context, uint64) (*models.Verification, error)
 	DecideVerification(context.Context, uint64, uint64, bool, bool, string) error
+	ListEnrollmentVerifications(context.Context, uint64) ([]models.VerificationHistoryItem, error)
+	ListVerificationHistory(context.Context, uint64, bool) ([]models.VerificationHistoryItem, error)
 }
 
 type ProgressVerificationService struct {
@@ -154,6 +156,28 @@ func (s *ProgressVerificationService) Decide(
 		return nil, err
 	}
 	return s.store.GetVerification(ctx, id)
+}
+
+func (s *ProgressVerificationService) EnrollmentVerifications(
+	ctx context.Context,
+	enrollmentID, actorID uint64,
+	role models.UserRole,
+) ([]models.VerificationHistoryItem, error) {
+	if _, err := s.enrollments.GetAuthorized(ctx, enrollmentID, actorID, role); err != nil {
+		return nil, err
+	}
+	return s.store.ListEnrollmentVerifications(ctx, enrollmentID)
+}
+
+func (s *ProgressVerificationService) VerificationHistory(
+	ctx context.Context,
+	actorID uint64,
+	role models.UserRole,
+) ([]models.VerificationHistoryItem, error) {
+	if role != models.RoleMentor && role != models.RoleAdmin {
+		return nil, ErrEnrollmentForbidden
+	}
+	return s.store.ListVerificationHistory(ctx, actorID, role == models.RoleAdmin)
 }
 
 func isHTTPURL(value string) bool {

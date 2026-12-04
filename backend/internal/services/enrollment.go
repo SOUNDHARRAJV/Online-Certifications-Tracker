@@ -19,6 +19,7 @@ type EnrollmentStore interface {
 	GetByID(context.Context, uint64) (*models.Enrollment, error)
 	IsMentorAssigned(context.Context, uint64, uint64) (bool, error)
 	UpdateStatus(context.Context, uint64, string, bool, string, uint64) error
+	StudentDashboard(context.Context, uint64) (*models.StudentDashboard, []models.StudentActivity, error)
 }
 
 type EnrollmentPage struct {
@@ -91,6 +92,10 @@ func (s *EnrollmentService) GetAuthorized(
 
 func (s *EnrollmentService) IsMentorAssigned(ctx context.Context, mentorID, studentID uint64) (bool, error) {
 	return s.enrollments.IsMentorAssigned(ctx, mentorID, studentID)
+}
+
+func (s *EnrollmentService) StudentDashboard(ctx context.Context, studentID uint64) (*models.StudentDashboard, []models.StudentActivity, error) {
+	return s.enrollments.StudentDashboard(ctx, studentID)
 }
 
 func (s *EnrollmentService) ChangeStatus(

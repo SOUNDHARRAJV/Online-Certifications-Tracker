@@ -36,6 +36,11 @@ type UserStore interface {
 	GetByID(context.Context, uint64) (*models.User, error)
 }
 
+type ProfileStore interface {
+	UpdateName(context.Context, uint64, string) (*models.User, error)
+	UpdatePasswordHash(context.Context, uint64, string) error
+}
+
 type AuthClaims struct {
 	Role models.UserRole `json:"role"`
 	jwt.RegisteredClaims
@@ -117,6 +122,40 @@ func (s *AuthService) GetUserByID(ctx context.Context, id uint64) (*models.User,
 		return nil, repositories.ErrUserNotFound
 	}
 	return user, nil
+}
+
+func (s *AuthService) UpdateName(ctx context.Context, id uint64, name string) (*models.User, error) {
+	name = strings.TrimSpace(name)
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > maxNameRunes {
+		return nil, ErrInvalidName
+	}
+	profileStore, ok := s.users.(ProfileStore)
+	if !ok {
+		return nil, errors.New("profile updates are not supported")
+	}
+	return profileStore.UpdateName(ctx, id, name)
+}
+
+func (s *AuthService) ChangePassword(ctx context.Context, id uint64, currentPassword, newPassword string) error {
+	if len(currentPassword) < MinPasswordBytes || len(currentPassword) > MaxPasswordBytes {
+		return ErrInvalidCredentials
+	}
+	newHash, err := HashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+	user, err := s.GetUserByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if CheckPassword(currentPassword, user.PasswordHash) != nil {
+		return ErrInvalidCredentials
+	}
+	profileStore, ok := s.users.(ProfileStore)
+	if !ok {
+		return errors.New("password updates are not supported")
+	}
+	return profileStore.UpdatePasswordHash(ctx, id, newHash)
 }
 
 func (s *AuthService) IssueToken(user *models.User) (string, error) {

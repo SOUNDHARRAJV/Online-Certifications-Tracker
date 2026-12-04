@@ -24,3 +24,19 @@ type CertificationSummary struct {
 	Difficulty string  `json:"difficulty"`
 	Duration   float64 `json:"duration"`
 }
+
+type StudentDashboard struct {
+	TotalEnrolled        int64   `json:"total_enrolled"`
+	ActiveCertifications int64   `json:"active_certifications"`
+	CompletedCerts       int64   `json:"completed_certifications"`
+	PendingVerifications int64   `json:"pending_verifications"`
+	OverallProgress      float64 `json:"overall_progress"`
+}
+
+type StudentActivity struct {
+	Activity      string    `json:"activity"`
+	EnrollmentID  uint64    `json:"enrollment_id"`
+	Certification string    `json:"certification"`
+	Details       string    `json:"details"`
+	CreatedAt     time.Time `json:"created_at"`
+}

@@ -43,7 +43,7 @@ func run() error {
 	}
 
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), middleware.CORS())
+	router.Use(gin.Logger(), gin.Recovery(), middleware.CORSWithOrigins(cfg.CORSAllowedOrigins))
 	if err := routes.Register(router, db, cfg); err != nil {
 		return err
 	}

@@ -130,3 +130,35 @@ func (r *UserRepository) EmailExists(ctx context.Context, email string) (bool, e
 
 	return exists, nil
 }
+
+func (r *UserRepository) UpdateName(ctx context.Context, id uint64, name string) (*models.User, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE users SET name = ? WHERE id = ? AND status = 1`, name, id)
+	if err != nil {
+		return nil, fmt.Errorf("update user name: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("check updated user name: %w", err)
+	}
+	if affected == 0 {
+		if _, err := r.GetByID(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return r.GetByID(ctx, id)
+}
+
+func (r *UserRepository) UpdatePasswordHash(ctx context.Context, id uint64, passwordHash string) error {
+	result, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ? AND status = 1`, passwordHash, id)
+	if err != nil {
+		return fmt.Errorf("update user password: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check updated user password: %w", err)
+	}
+	if affected == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}

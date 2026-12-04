@@ -154,6 +154,37 @@ func (h *ProgressVerificationHandler) GetVerification(c *gin.Context) {
 	}
 }
 
+func (h *ProgressVerificationHandler) EnrollmentVerifications(c *gin.Context) {
+	id, ok := enrollmentID(c)
+	if !ok {
+		return
+	}
+	identity, _ := middleware.CurrentIdentity(c)
+	verifications, err := h.service.EnrollmentVerifications(c.Request.Context(), id, identity.UserID, identity.Role)
+	switch {
+	case errors.Is(err, repositories.ErrEnrollmentNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
+	case errors.Is(err, services.ErrEnrollmentForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+	case err != nil:
+		log.Printf("list enrollment verifications failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"verifications": verifications})
+	}
+}
+
+func (h *ProgressVerificationHandler) History(c *gin.Context) {
+	identity, _ := middleware.CurrentIdentity(c)
+	verifications, err := h.service.VerificationHistory(c.Request.Context(), identity.UserID, identity.Role)
+	if err != nil {
+		log.Printf("list verification history failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"verifications": verifications})
+}
+
 func (h *ProgressVerificationHandler) Approve(c *gin.Context) {
 	h.decide(c, true)
 }

@@ -27,6 +27,8 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	auth.POST("/register", authHandler.Register)
 	auth.POST("/login", authHandler.Login)
 	auth.GET("/me", middleware.Authenticate(authService), authHandler.Me)
+	auth.PATCH("/me", middleware.Authenticate(authService), authHandler.UpdateMe)
+	auth.POST("/change-password", middleware.Authenticate(authService), authHandler.ChangePassword)
 
 	certificationService := services.NewCertificationService(repositories.NewCertificationRepository(db))
 	certificationHandler := handlers.NewCertificationHandler(certificationService)
@@ -56,10 +58,16 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	enrollments.POST("/:id/progress", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.UpdateProgress)
 	enrollments.GET("/:id/progress", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.ProgressHistory)
 	enrollments.POST("/:id/proof", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.SubmitProof)
+	enrollments.GET("/:id/verifications", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.EnrollmentVerifications)
+
+	student := api.Group("/student")
+	student.Use(middleware.Authenticate(authService), middleware.RequireRoles(models.RoleStudent))
+	student.GET("/dashboard", enrollmentHandler.StudentDashboard)
 
 	verifications := api.Group("/verifications")
 	verifications.Use(middleware.Authenticate(authService))
 	verifications.GET("/pending", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Pending)
+	verifications.GET("/history", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.History)
 	verifications.GET("/:id", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.GetVerification)
 	verifications.POST("/:id/approve", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Approve)
 	verifications.POST("/:id/reject", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Reject)

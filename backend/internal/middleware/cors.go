@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -12,9 +13,24 @@ var developmentOrigins = map[string]struct{}{
 }
 
 func CORS() gin.HandlerFunc {
+	return CORSWithOrigins(nil)
+}
+
+func CORSWithOrigins(allowedOrigins []string) gin.HandlerFunc {
+	origins := make(map[string]struct{}, len(allowedOrigins))
+	for _, origin := range allowedOrigins {
+		trimmed := strings.TrimRight(strings.TrimSpace(origin), "/")
+		if trimmed != "" && trimmed != "*" {
+			origins[trimmed] = struct{}{}
+		}
+	}
+	if len(origins) == 0 {
+		origins = developmentOrigins
+	}
+
 	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if _, ok := developmentOrigins[origin]; ok {
+		origin := strings.TrimRight(c.GetHeader("Origin"), "/")
+		if _, ok := origins[origin]; ok {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Vary", "Origin")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")

@@ -250,3 +250,67 @@ func boolToStatus(active bool) uint8 {
 	}
 	return 0
 }
+
+func (r *EnrollmentRepository) StudentDashboard(ctx context.Context, studentID uint64) (*models.StudentDashboard, []models.StudentActivity, error) {
+	dashboard := &models.StudentDashboard{}
+	var overall sql.NullFloat64
+	err := r.db.QueryRowContext(ctx, `
+SELECT
+  (SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ? AND status = 1),
+  (SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ? AND status = 1 AND enrollment_status IN ('enrolled', 'in_progress', 'pending_completion', 'submitted', 'rejected')),
+  (SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ? AND status = 1 AND enrollment_status = 'verified'),
+  (SELECT COUNT(*) FROM certification_verifications WHERE student_id = ? AND submission_status = 'pending'),
+  (SELECT COALESCE(AVG(progress_percent), 0) FROM certification_enrollments WHERE user_id = ? AND status = 1)
+`, studentID, studentID, studentID, studentID, studentID).Scan(
+		&dashboard.TotalEnrolled,
+		&dashboard.ActiveCertifications,
+		&dashboard.CompletedCerts,
+		&dashboard.PendingVerifications,
+		&overall,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("calculate student dashboard: %w", err)
+	}
+	if overall.Valid {
+		dashboard.OverallProgress = overall.Float64
+	}
+
+	rows, err := r.db.QueryContext(ctx, `
+SELECT activity, enrollment_id, certification, details, created_at
+FROM (
+  SELECT 'progress' AS activity, e.id AS enrollment_id, c.title AS certification,
+         CONCAT(pl.progress_percent, '% progress', IFNULL(CONCAT(' — ', pl.note), '')) AS details,
+         pl.created_at AS created_at
+  FROM certification_progress_logs pl
+  JOIN certification_enrollments e ON e.id = pl.enrollment_id
+  JOIN certifications c ON c.id = e.certification_id
+  WHERE e.user_id = ?
+  UNION ALL
+  SELECT CONCAT('verification_', v.submission_status) AS activity, e.id AS enrollment_id, c.title AS certification,
+         COALESCE(v.rejection_reason, CONCAT('Proof submitted: ', COALESCE(v.proof_reference, v.proof_url))) AS details,
+         COALESCE(v.decided_at, v.submitted_at) AS created_at
+  FROM certification_verifications v
+  JOIN certification_enrollments e ON e.id = v.enrollment_id
+  JOIN certifications c ON c.id = e.certification_id
+  WHERE v.student_id = ?
+) AS student_activity
+ORDER BY created_at DESC
+LIMIT 10`, studentID, studentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query student activity: %w", err)
+	}
+	defer rows.Close()
+
+	activities := make([]models.StudentActivity, 0)
+	for rows.Next() {
+		var item models.StudentActivity
+		if err := rows.Scan(&item.Activity, &item.EnrollmentID, &item.Certification, &item.Details, &item.CreatedAt); err != nil {
+			return nil, nil, fmt.Errorf("scan student activity: %w", err)
+		}
+		activities = append(activities, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("iterate student activity: %w", err)
+	}
+	return dashboard, activities, nil
+}

@@ -13,15 +13,17 @@ import (
 const defaultDBConnectTimeout = 5 * time.Second
 
 type Config struct {
-	AppPort          int
-	AppEnv           string
-	DBHost           string
-	DBPort           int
-	DBUser           string
-	DBPassword       string
-	DBName           string
-	JWTSecret        string
-	DBConnectTimeout time.Duration
+	AppPort            int
+	AppEnv             string
+	DBHost             string
+	DBPort             int
+	DBUser             string
+	DBPassword         string
+	DBName             string
+	DBTLS              string
+	JWTSecret          string
+	DBConnectTimeout   time.Duration
+	CORSAllowedOrigins []string
 }
 
 func Load() (Config, error) {
@@ -49,15 +51,17 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		AppPort:          appPort,
-		AppEnv:           stringEnv("APP_ENV", "development"),
-		DBHost:           strings.TrimSpace(os.Getenv("DB_HOST")),
-		DBPort:           dbPort,
-		DBUser:           strings.TrimSpace(os.Getenv("DB_USER")),
-		DBPassword:       os.Getenv("DB_PASSWORD"),
-		DBName:           strings.TrimSpace(os.Getenv("DB_NAME")),
-		JWTSecret:        os.Getenv("JWT_SECRET"),
-		DBConnectTimeout: timeout,
+		AppPort:            appPort,
+		AppEnv:             stringEnv("APP_ENV", "development"),
+		DBHost:             strings.TrimSpace(os.Getenv("DB_HOST")),
+		DBPort:             dbPort,
+		DBUser:             strings.TrimSpace(os.Getenv("DB_USER")),
+		DBPassword:         os.Getenv("DB_PASSWORD"),
+		DBName:             strings.TrimSpace(os.Getenv("DB_NAME")),
+		DBTLS:              strings.TrimSpace(os.Getenv("DB_TLS")),
+		JWTSecret:          os.Getenv("JWT_SECRET"),
+		DBConnectTimeout:   timeout,
+		CORSAllowedOrigins: csvEnv("CORS_ALLOWED_ORIGINS"),
 	}
 
 	for _, field := range []struct {
@@ -102,4 +106,20 @@ func stringEnv(key, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func csvEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimRight(strings.TrimSpace(part), "/")
+		if trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

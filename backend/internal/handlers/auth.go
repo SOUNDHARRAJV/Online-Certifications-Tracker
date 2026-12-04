@@ -32,6 +32,15 @@ type loginRequest struct {
 	Password string `json:"password"`
 }
 
+type updateProfileRequest struct {
+	Name string `json:"name"`
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 type publicUser struct {
 	ID     uint64          `json:"id"`
 	Name   string          `json:"name"`
@@ -121,6 +130,73 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"user": toPublicUser(user, true)})
+}
+
+func (h *AuthHandler) UpdateMe(c *gin.Context) {
+	identity, ok := middleware.CurrentIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Authentication required"})
+		return
+	}
+	var request updateProfileRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid request body"})
+		return
+	}
+	user, err := h.auth.UpdateName(c.Request.Context(), identity.UserID, request.Name)
+	if errors.Is(err, services.ErrInvalidName) {
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
+		return
+	}
+	if errors.Is(err, repositories.ErrUserNotFound) {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Invalid or expired token"})
+		return
+	}
+	if err != nil {
+		log.Printf("update profile failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"message": "Profile updated",
+		"user":    toPublicUser(user, true),
+	})
+}
+
+func (h *AuthHandler) ChangePassword(c *gin.Context) {
+	identity, ok := middleware.CurrentIdentity(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Authentication required"})
+		return
+	}
+	var request changePasswordRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid request body"})
+		return
+	}
+	if request.CurrentPassword == "" || request.NewPassword == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Current and new password are required"})
+		return
+	}
+	err := h.auth.ChangePassword(c.Request.Context(), identity.UserID, request.CurrentPassword, request.NewPassword)
+	if errors.Is(err, services.ErrInvalidCredentials) {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Current password is incorrect"})
+		return
+	}
+	if errors.Is(err, services.ErrPasswordLength) {
+		c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
+		return
+	}
+	if errors.Is(err, repositories.ErrUserNotFound) {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Invalid or expired token"})
+		return
+	}
+	if err != nil {
+		log.Printf("change password failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Password updated successfully"})
 }
 
 func toPublicUser(user *models.User, includeStatus bool) publicUser {
