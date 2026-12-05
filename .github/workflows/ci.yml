@@ -16,7 +16,7 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: ci_root_password
-          MYSQL_DATABASE: online_certifications_tracker
+          MYSQL_DATABASE: online_certifications_tracker_test
         ports:
           - 3306:3306
         options: >-
@@ -54,9 +54,9 @@ jobs:
 
       - name: Initialize schema, seed, and test idempotent migration 006
         run: |
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/schema.sql
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/seed.sql
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/migrations/006_iecc_workflow_alignment.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker_test < database/schema.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker_test < database/seed.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker_test < database/migrations/006_iecc_workflow_alignment.sql
 
       - name: Run Go unit and MySQL integration tests
         working-directory: backend
@@ -65,7 +65,7 @@ jobs:
           DB_PORT: 3306
           DB_USER: root
           DB_PASSWORD: ci_root_password
-          DB_NAME: online_certifications_tracker
+          DB_NAME: online_certifications_tracker_test
           JWT_SECRET: ci-only-jwt-secret-at-least-32-bytes-long
           MYSQL_INTEGRATION: '1'
         run: go test -p 1 -v -count=1 ./...
