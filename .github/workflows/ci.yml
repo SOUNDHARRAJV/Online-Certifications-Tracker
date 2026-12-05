@@ -54,9 +54,9 @@ jobs:
 
       - name: Initialize schema, seed, and test idempotent migration 006
         run: |
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/schema.sql
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/seed.sql
-          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/migrations/006_iecc_workflow_alignment.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/schema.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/seed.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password -D online_certifications_tracker < database/migrations/006_iecc_workflow_alignment.sql
 
       - name: Run Go unit and MySQL integration tests
         working-directory: backend
