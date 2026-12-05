@@ -43,4 +43,19 @@ export const enrollmentsApi = {
   listVerifications(id) {
     return apiRequest(`/enrollments/${id}/verifications`);
   },
+  adminList(params = {}) {
+    return apiRequest(`/admin/enrollments${buildQueryString(params)}`);
+  },
+  adminOverrideProgress(id, payload) {
+    return apiRequest(`/admin/enrollments/${id}/progress`, {
+      method: 'PUT',
+      body: payload,
+    });
+  },
+  verifyEnrollment(id, payload) {
+    return apiRequest(`/certs/enrollments/${id}/verify`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
 };

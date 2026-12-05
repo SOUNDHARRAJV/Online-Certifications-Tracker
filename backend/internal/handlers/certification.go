@@ -107,6 +107,14 @@ func (h *CertificationHandler) Create(c *gin.Context) {
 }
 
 func (h *CertificationHandler) List(c *gin.Context) {
+	h.listWithScope(c, false)
+}
+
+func (h *CertificationHandler) ListCerts(c *gin.Context) {
+	h.listWithScope(c, true)
+}
+
+func (h *CertificationHandler) listWithScope(c *gin.Context, defaultAllForAdmin bool) {
 	filter := repositories.CertificationFilter{Status: 1, SortBy: "created_at", SortOrder: "desc"}
 	search := strings.TrimSpace(c.Query("search"))
 	if len(search) > 255 {
@@ -123,18 +131,43 @@ func (h *CertificationHandler) List(c *gin.Context) {
 		return
 	}
 
+	identity, authenticated := middleware.CurrentIdentity(c)
+	isAdmin := authenticated && identity.Role == models.RoleAdmin
+
 	if rawStatus := strings.TrimSpace(c.Query("status")); rawStatus != "" {
-		status, err := parseCertificationStatus(rawStatus)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"message": "Status must be active or inactive"})
+		if strings.EqualFold(rawStatus, "all") {
+			if !isAdmin {
+				c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+				return
+			}
+			filter.IncludeAllStatuses = true
+		} else {
+			status, err := parseCertificationStatus(rawStatus)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"message": "Status must be active or inactive"})
+				return
+			}
+			if status == 0 && !isAdmin {
+				c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+				return
+			}
+			filter.Status = status
+		}
+	} else if defaultAllForAdmin && isAdmin {
+		filter.IncludeAllStatuses = true
+	}
+
+	if !isAdmin {
+		open := uint8(1)
+		filter.EnrollmentOpen = &open
+	} else if rawOpen := strings.TrimSpace(c.Query("enrollment_open")); rawOpen != "" {
+		openVal, err := strconv.ParseUint(rawOpen, 10, 8)
+		if err != nil || openVal > 1 {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "enrollment_open must be 0 or 1"})
 			return
 		}
-		identity, authenticated := middleware.CurrentIdentity(c)
-		if status == 0 && (!authenticated || identity.Role != models.RoleAdmin) {
-			c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
-			return
-		}
-		filter.Status = status
+		open := uint8(openVal)
+		filter.EnrollmentOpen = &open
 	}
 
 	if rawSort := strings.TrimSpace(c.Query("sort")); rawSort != "" {

@@ -151,13 +151,13 @@ FROM certification_progress_logs pl
 JOIN certification_enrollments e ON e.id = pl.enrollment_id
 JOIN certifications c ON c.id = e.certification_id
 JOIN users u ON u.id = e.user_id
-WHERE u.id = ?
+WHERE u.id = ? AND e.status = 1
 ORDER BY pl.created_at DESC, pl.id DESC LIMIT ?`)).
 		WithArgs(uint64(9), 10).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"student_id", "student_name", "enrollment_id", "certification", "progress_percent", "note", "created_at",
 		}).AddRow(9, "Assigned Student", 17, "Go Basics", 35, "Started module 2", time.Now()))
-	mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.student_id = ? ORDER BY v.submitted_at DESC, v.id DESC")).
+	mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.student_id = ? AND e.status = 1 ORDER BY v.submitted_at DESC, v.id DESC")).
 		WithArgs(uint64(9)).
 		WillReturnRows(verificationRows(8, 17, 9, "rejected", 2, time.Now(), "Name mismatch"))
 

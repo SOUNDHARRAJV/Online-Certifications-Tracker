@@ -18,11 +18,13 @@ var (
 
 type ProgressVerificationStore interface {
 	UpdateProgress(context.Context, uint64, uint64, uint8, string, []string, string) (*models.ProgressRecord, error)
+	AdminOverrideProgress(context.Context, uint64, uint64, uint8, string, []string, string) (*models.ProgressRecord, error)
 	ProgressHistory(context.Context, uint64) ([]models.ProgressRecord, error)
 	SubmitProof(context.Context, uint64, uint64, string, string) (*models.Verification, error)
 	ListPendingVerifications(context.Context, uint64, bool) ([]models.Verification, error)
 	GetVerification(context.Context, uint64) (*models.Verification, error)
 	DecideVerification(context.Context, uint64, uint64, bool, bool, string) error
+	DecideVerificationByEnrollment(context.Context, uint64, uint64, bool, bool, string) (uint64, error)
 	ListEnrollmentVerifications(context.Context, uint64) ([]models.VerificationHistoryItem, error)
 	ListVerificationHistory(context.Context, uint64, bool) ([]models.VerificationHistoryItem, error)
 }
@@ -62,6 +64,37 @@ func (s *ProgressVerificationService) UpdateProgress(
 	}
 	return s.store.UpdateProgress(ctx, enrollmentID, actorID, progress,
 		strings.TrimSpace(currentModule), completedModules, strings.TrimSpace(note))
+}
+
+func (s *ProgressVerificationService) AdminOverrideProgress(
+	ctx context.Context,
+	enrollmentID, adminID uint64,
+	role models.UserRole,
+	progress uint8,
+	currentModule string,
+	completedModules []string,
+	reason string,
+) (*models.ProgressRecord, error) {
+	if role != models.RoleAdmin {
+		return nil, ErrEnrollmentForbidden
+	}
+	trimmedReason := strings.TrimSpace(reason)
+	if progress > 100 || trimmedReason == "" || len(trimmedReason) > 5000 ||
+		len(currentModule) > 255 || len(completedModules) > 200 {
+		return nil, ErrInvalidProgress
+	}
+	for _, module := range completedModules {
+		if strings.TrimSpace(module) == "" || len(module) > 255 {
+			return nil, ErrInvalidProgress
+		}
+	}
+	if completedModules == nil {
+		completedModules = []string{}
+	}
+	return s.store.AdminOverrideProgress(
+		ctx, enrollmentID, adminID, progress,
+		strings.TrimSpace(currentModule), completedModules, trimmedReason,
+	)
 }
 
 func (s *ProgressVerificationService) ProgressHistory(
@@ -156,6 +189,43 @@ func (s *ProgressVerificationService) Decide(
 		return nil, err
 	}
 	return s.store.GetVerification(ctx, id)
+}
+
+func (s *ProgressVerificationService) DecideByEnrollment(
+	ctx context.Context,
+	enrollmentID, reviewerID uint64,
+	role models.UserRole,
+	action, remark string,
+) (*models.Verification, error) {
+	if role != models.RoleMentor && role != models.RoleAdmin {
+		return nil, ErrEnrollmentForbidden
+	}
+	normalizedAction := strings.ToLower(strings.TrimSpace(action))
+	trimmedRemark := strings.TrimSpace(remark)
+	var approve bool
+	switch normalizedAction {
+	case "verify":
+		approve = true
+		trimmedRemark = ""
+	case "reject":
+		approve = false
+		if trimmedRemark == "" || len(trimmedRemark) > 5000 {
+			return nil, ErrInvalidVerification
+		}
+	default:
+		return nil, ErrInvalidVerification
+	}
+
+	verificationID, err := s.store.DecideVerificationByEnrollment(
+		ctx, enrollmentID, reviewerID, role == models.RoleAdmin, approve, trimmedRemark,
+	)
+	if err != nil {
+		if errors.Is(err, repositories.ErrMentorNotAssigned) {
+			return nil, ErrEnrollmentForbidden
+		}
+		return nil, err
+	}
+	return s.store.GetVerification(ctx, verificationID)
 }
 
 func (s *ProgressVerificationService) EnrollmentVerifications(

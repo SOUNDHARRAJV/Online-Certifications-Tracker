@@ -28,6 +28,7 @@ const NAV_BY_ROLE = {
   admin: [
     { to: '/admin', label: 'Dashboard', icon: HomeIcon, end: true },
     { to: '/admin/certifications', label: 'Certifications', icon: AwardIcon },
+    { to: '/admin/enrollments', label: 'Enrollments', icon: ShieldCheckIcon },
     { to: '/admin/users', label: 'Users', icon: UsersIcon },
     { to: '/admin/mentors', label: 'Mentor Assignments', icon: BookOpenIcon },
     { to: '/admin/verifications', label: 'Verifications', icon: ShieldCheckIcon },

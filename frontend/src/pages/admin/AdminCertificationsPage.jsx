@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { certificationsApi } from '../../services/certificationsApi';
+import { managementApi } from '../../services/managementApi';
 import { useToast } from '../../context/ToastContext';
 import {
   formatDate,
@@ -40,7 +41,7 @@ export function AdminCertificationsPage() {
   const [filters, setFilters] = useState({
     search: '',
     difficulty: '',
-    status: 'active',
+    status: 'all',
     page: 1,
     page_size: 12,
   });
@@ -56,6 +57,12 @@ export function AdminCertificationsPage() {
   const [saving, setSaving] = useState(false);
   const [statusTarget, setStatusTarget] = useState(null);
   const [toggling, setToggling] = useState(false);
+  const [assignTarget, setAssignTarget] = useState(null);
+  const [students, setStudents] = useState([]);
+  const [studentsLoading, setStudentsLoading] = useState(false);
+  const [assignStudentId, setAssignStudentId] = useState('');
+  const [assignError, setAssignError] = useState('');
+  const [assigning, setAssigning] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -187,18 +194,74 @@ export function AdminCertificationsPage() {
     const nextStatus = statusTarget.status === 1 ? 0 : 1;
     setToggling(true);
     try {
-      await certificationsApi.setStatus(statusTarget.id, nextStatus);
-      toast.success(
-        nextStatus === 1
-          ? `Activated "${statusTarget.title}".`
-          : `Deactivated "${statusTarget.title}".`,
-      );
+      if (nextStatus === 0) {
+        await certificationsApi.deactivate(statusTarget.id);
+        toast.success(`Soft-deleted "${statusTarget.title}".`);
+      } else {
+        await certificationsApi.setStatus(statusTarget.id, 1);
+        toast.success(`Activated "${statusTarget.title}".`);
+      }
       setStatusTarget(null);
       await loadCertifications();
     } catch (err) {
       toast.error(getErrorMessage(err, 'Unable to update certification status.'));
     } finally {
       setToggling(false);
+    }
+  };
+
+  const handleToggleEnrollmentOpen = async (cert) => {
+    const nextOpen = cert.enrollment_open === 1 ? 0 : 1;
+    try {
+      await certificationsApi.update(cert.id, { enrollment_open: nextOpen });
+      toast.success(
+        nextOpen === 1
+          ? `Opened enrollment for "${cert.title}".`
+          : `Closed enrollment for "${cert.title}".`,
+      );
+      await loadCertifications();
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Unable to update enrollment availability.'));
+    }
+  };
+
+  const openAssignModal = async (cert) => {
+    setAssignTarget(cert);
+    setAssignStudentId('');
+    setAssignError('');
+    if (students.length === 0) {
+      setStudentsLoading(true);
+      try {
+        const res = await managementApi.listUsers({ role: 'student', page: 1, page_size: 100 });
+        setStudents((res.users || []).filter((u) => u.status === 1));
+      } catch (err) {
+        setAssignError(getErrorMessage(err, 'Unable to load active students.'));
+      } finally {
+        setStudentsLoading(false);
+      }
+    }
+  };
+
+  const handleAssignSubmit = async (event) => {
+    event.preventDefault();
+    if (!assignTarget || assigning) return;
+    setAssignError('');
+    if (!assignStudentId) {
+      setAssignError('Please select an active student.');
+      return;
+    }
+    setAssigning(true);
+    try {
+      await certificationsApi.assignStudent(assignTarget.id, assignStudentId);
+      const chosen = students.find((s) => String(s.id) === String(assignStudentId));
+      toast.success(
+        `Assigned "${assignTarget.title}" to ${chosen ? chosen.name : `Student #${assignStudentId}`}.`,
+      );
+      setAssignTarget(null);
+    } catch (err) {
+      setAssignError(getErrorMessage(err, 'Unable to assign certification to student.'));
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -243,6 +306,7 @@ export function AdminCertificationsPage() {
             value={filters.status}
             onChange={(e) => setFilters((p) => ({ ...p, status: e.target.value, page: 1 }))}
           >
+            <option value="all">All (Active & Inactive)</option>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
           </SelectField>
@@ -323,10 +387,26 @@ export function AdminCertificationsPage() {
                           </Button>
                           <Button
                             size="sm"
+                            variant="secondary"
+                            onClick={() => handleToggleEnrollmentOpen(cert)}
+                          >
+                            {cert.enrollment_open === 1 ? 'Close Enroll' : 'Open Enroll'}
+                          </Button>
+                          {cert.status === 1 && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => openAssignModal(cert)}
+                            >
+                              Assign Student
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
                             variant={cert.status === 1 ? 'danger' : 'success'}
                             onClick={() => setStatusTarget(cert)}
                           >
-                            {cert.status === 1 ? 'Deactivate' : 'Activate'}
+                            {cert.status === 1 ? 'Delete' : 'Activate'}
                           </Button>
                         </div>
                       </td>
@@ -514,18 +594,57 @@ export function AdminCertificationsPage() {
         </form>
       </Modal>
 
+      <Modal
+        open={Boolean(assignTarget)}
+        onClose={() => setAssignTarget(null)}
+        title={`Assign Certification — ${assignTarget?.title || ''}`}
+        description="Assign an active certification directly to a student, even if public enrollment is closed."
+      >
+        <form onSubmit={handleAssignSubmit} className="space-y-4">
+          {assignError && <Alert variant="error">{assignError}</Alert>}
+          {studentsLoading ? (
+            <div className="flex justify-center py-4">
+              <Spinner />
+            </div>
+          ) : (
+            <SelectField
+              id="assign-cert-student"
+              label="Select Active Student"
+              value={assignStudentId}
+              onChange={(e) => setAssignStudentId(e.target.value)}
+              required
+            >
+              <option value="">Choose a student...</option>
+              {students.map((student) => (
+                <option key={student.id} value={student.id}>
+                  {student.name} ({student.email})
+                </option>
+              ))}
+            </SelectField>
+          )}
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+            <Button variant="secondary" onClick={() => setAssignTarget(null)} disabled={assigning}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={assigning} disabled={studentsLoading}>
+              {assigning ? 'Assigning...' : 'Assign Certification'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(statusTarget)}
         onClose={() => setStatusTarget(null)}
         onConfirm={handleToggleStatus}
         loading={toggling}
-        title={statusTarget?.status === 1 ? 'Deactivate certification?' : 'Activate certification?'}
+        title={statusTarget?.status === 1 ? 'Soft-delete certification?' : 'Activate certification?'}
         message={
           statusTarget?.status === 1
-            ? `Deactivating "${statusTarget?.title}" hides it from public listings while preserving all historical student enrollments.`
+            ? `Soft-deleting "${statusTarget?.title}" hides it from students and blocks new enrollments while preserving historical records.`
             : `Activating "${statusTarget?.title}" makes it visible in the certification catalogue again.`
         }
-        confirmLabel={statusTarget?.status === 1 ? 'Deactivate' : 'Activate'}
+        confirmLabel={statusTarget?.status === 1 ? 'Delete' : 'Activate'}
         confirmVariant={statusTarget?.status === 1 ? 'danger' : 'primary'}
       />
     </div>

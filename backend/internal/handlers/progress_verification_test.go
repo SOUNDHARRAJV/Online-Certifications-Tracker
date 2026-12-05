@@ -67,23 +67,23 @@ UPDATE certification_enrollments
 SET progress_percent = ?, current_module = ?, completed_modules = ?,
     enrollment_status = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ? AND user_id = ? AND status = 1`)).
-			WithArgs(uint8(100), "Final assessment", sqlmock.AnyArg(), "pending_completion", uint64(17), uint64(2)).
+			WithArgs(uint8(100), "Final assessment", sqlmock.AnyArg(), "in_progress", uint64(17), uint64(2)).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectExec(regexp.QuoteMeta(`
 INSERT INTO certification_progress_logs
-  (enrollment_id, progress_percent, current_module, completed_modules, note, created_by)
-VALUES (?, ?, ?, ?, ?, ?)`)).
-			WithArgs(uint64(17), uint8(100), "Final assessment", sqlmock.AnyArg(), "Finished", uint64(2)).
+  (enrollment_id, previous_progress, progress_percent, current_module, completed_modules, note, created_by)
+VALUES (?, ?, ?, ?, ?, ?, ?)`)).
+			WithArgs(uint64(17), uint8(80), uint8(100), "Final assessment", sqlmock.AnyArg(), "Finished", uint64(2)).
 			WillReturnResult(sqlmock.NewResult(61, 1))
 		now := time.Now()
 		mock.ExpectQuery(regexp.QuoteMeta(`
-SELECT id, enrollment_id, progress_percent, current_module, completed_modules,
+SELECT id, enrollment_id, previous_progress, progress_percent, current_module, completed_modules,
        note, created_by, created_at
 FROM certification_progress_logs WHERE id = ?`)).
 			WithArgs(int64(61)).
 			WillReturnRows(sqlmock.NewRows([]string{
-				"id", "enrollment_id", "progress_percent", "current_module", "completed_modules", "note", "created_by", "created_at",
-			}).AddRow(61, 17, 100, "Final assessment", `["Final assessment"]`, "Finished", 2, now))
+				"id", "enrollment_id", "previous_progress", "progress_percent", "current_module", "completed_modules", "note", "created_by", "created_at",
+			}).AddRow(61, 17, 80, 100, "Final assessment", `["Final assessment"]`, "Finished", 2, now))
 		mock.ExpectCommit()
 
 		response := performJSONRequest(
@@ -93,8 +93,8 @@ FROM certification_progress_logs WHERE id = ?`)).
 		)
 		if response.Code != http.StatusCreated ||
 			!strings.Contains(response.Body.String(), `"progress_percent":100`) ||
-			!strings.Contains(response.Body.String(), `"enrollment_status":"pending_completion"`) {
-			t.Fatalf("status = %d, want 201 pending completion; body=%s", response.Code, response.Body)
+			!strings.Contains(response.Body.String(), `"enrollment_status":"in_progress"`) {
+			t.Fatalf("status = %d, want 201 in_progress; body=%s", response.Code, response.Body)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Fatalf("unmet SQL expectations: %v", err)
@@ -107,17 +107,18 @@ func TestProgressHistoryIsChronologicalAndEnrollmentScoped(t *testing.T) {
 	expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "in_progress", 1, 60, nil))
 	first, second := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 	mock.ExpectQuery(regexp.QuoteMeta(`
-SELECT id, enrollment_id, progress_percent, current_module, completed_modules,
-       note, created_by, created_at
-FROM certification_progress_logs
-WHERE enrollment_id = ?
-ORDER BY created_at ASC, id ASC`)).
+SELECT pl.id, pl.enrollment_id, pl.previous_progress, pl.progress_percent, pl.current_module, pl.completed_modules,
+       pl.note, pl.created_by, pl.created_at
+FROM certification_progress_logs pl
+JOIN certification_enrollments e ON e.id = pl.enrollment_id
+WHERE pl.enrollment_id = ? AND e.status = 1
+ORDER BY pl.created_at ASC, pl.id ASC`)).
 		WithArgs(uint64(17)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "enrollment_id", "progress_percent", "current_module", "completed_modules", "note", "created_by", "created_at",
+			"id", "enrollment_id", "previous_progress", "progress_percent", "current_module", "completed_modules", "note", "created_by", "created_at",
 		}).
-			AddRow(1, 17, 20, "Module 1", `["Module 1"]`, "Started", 2, first).
-			AddRow(2, 17, 60, "Module 2", `["Module 1","Module 2"]`, "Continued", 2, second))
+			AddRow(1, 17, 0, 20, "Module 1", `["Module 1"]`, "Started", 2, first).
+			AddRow(2, 17, 20, 60, "Module 2", `["Module 1","Module 2"]`, "Continued", 2, second))
 
 	response := performJSONRequest(
 		authTestRouter(t, db), http.MethodGet, "/api/enrollments/17/progress", "",
@@ -136,7 +137,7 @@ ORDER BY created_at ASC, id ASC`)).
 func TestProofSubmissionAndVerificationAuthorization(t *testing.T) {
 	t.Run("student submits proof and enrollment becomes pending verification", func(t *testing.T) {
 		db, mock := authTestDB(t)
-		expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "pending_completion", 1, 100, nil))
+		expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "in_progress", 1, 100, nil))
 		mock.ExpectBegin()
 		mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT progress_percent, enrollment_status, status
@@ -144,7 +145,7 @@ FROM certification_enrollments
 WHERE id = ? AND user_id = ?
 FOR UPDATE`)).WithArgs(uint64(17), uint64(2)).
 			WillReturnRows(sqlmock.NewRows([]string{"progress_percent", "enrollment_status", "status"}).
-				AddRow(100, "pending_completion", 1))
+				AddRow(100, "in_progress", 1))
 		mock.ExpectExec(regexp.QuoteMeta(`
 INSERT INTO certification_verifications
   (enrollment_id, student_id, proof_url, proof_reference)
@@ -153,9 +154,9 @@ VALUES (?, ?, ?, ?)`)).
 			WillReturnResult(sqlmock.NewResult(8, 1))
 		mock.ExpectExec(regexp.QuoteMeta(`
 UPDATE certification_enrollments
-SET enrollment_status = 'submitted', updated_at = CURRENT_TIMESTAMP
+SET enrollment_status = 'submitted', proof_file = ?, updated_at = CURRENT_TIMESTAMP
 WHERE id = ? AND user_id = ? AND status = 1`)).
-			WithArgs(uint64(17), uint64(2)).
+			WithArgs("https://cert.example/proof", uint64(17), uint64(2)).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ?")).
 			WithArgs(int64(8)).
@@ -179,7 +180,7 @@ WHERE id = ? AND user_id = ? AND status = 1`)).
 
 	t.Run("mentor pending list is scoped to active assignments", func(t *testing.T) {
 		db, mock := authTestDB(t)
-		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + ` WHERE v.submission_status = 'pending' AND EXISTS (
+		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + ` WHERE v.submission_status = 'pending' AND e.status = 1 AND EXISTS (
 SELECT 1 FROM mentor_student_mapping m
 WHERE m.mentor_id = ? AND m.student_id = v.student_id AND m.status = 1) ORDER BY v.submitted_at ASC, v.id ASC`)).
 			WithArgs(uint64(2)).
@@ -200,7 +201,7 @@ WHERE m.mentor_id = ? AND m.student_id = v.student_id AND m.status = 1) ORDER BY
 
 	t.Run("student cannot retrieve another student's proof", func(t *testing.T) {
 		db, mock := authTestDB(t)
-		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ?")).
+		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ? AND e.status = 1")).
 			WithArgs(uint64(8)).
 			WillReturnRows(verificationRows(8, 17, 9, "pending", nil, nil, nil))
 		response := performJSONRequest(
@@ -280,7 +281,7 @@ WHERE id = ? AND enrollment_status = 'submitted' AND status = 1`)).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 		decisionTime := time.Now()
-		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ?")).
+		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ? AND e.status = 1")).
 			WithArgs(uint64(8)).
 			WillReturnRows(verificationRows(8, 17, 9, "approved", 2, decisionTime, nil))
 		response := performJSONRequest(
@@ -350,7 +351,7 @@ WHERE id = ? AND enrollment_status = 'submitted' AND status = 1`)).
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 		decisionTime := time.Now()
-		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ?")).
+		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + " WHERE v.id = ? AND e.status = 1")).
 			WithArgs(uint64(8)).
 			WillReturnRows(verificationRows(8, 17, 9, "rejected", 2, decisionTime, "Proof is incomplete"))
 
@@ -387,6 +388,7 @@ const verificationSelectForTest = `
 SELECT v.id, v.enrollment_id, v.student_id, u.name, v.proof_url, v.proof_reference,
        v.submission_status, v.reviewer_id, v.submitted_at, v.decided_at, v.rejection_reason
 FROM certification_verifications v
+JOIN certification_enrollments e ON e.id = v.enrollment_id
 JOIN users u ON u.id = v.student_id`
 
 func verificationRows(id, enrollmentID, studentID uint64, status string, reviewer any, decidedAt any, reason any) *sqlmock.Rows {

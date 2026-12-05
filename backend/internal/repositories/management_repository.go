@@ -408,7 +408,9 @@ SELECT
   (SELECT COUNT(*) FROM certifications),
   (SELECT COUNT(*) FROM certification_enrollments WHERE status = 1),
   (SELECT COUNT(*) FROM certification_enrollments WHERE status = 1 AND enrollment_status = 'verified'),
-  (SELECT COUNT(*) FROM certification_verifications WHERE submission_status = 'pending')
+  (SELECT COUNT(*) FROM certification_verifications v
+   JOIN certification_enrollments e ON e.id = v.enrollment_id
+   WHERE v.submission_status = 'pending' AND e.status = 1)
 `).Scan(
 		&result.TotalUsers, &result.TotalStudents, &result.TotalMentors,
 		&result.TotalCertifications, &result.ActiveEnrollments,
@@ -431,6 +433,7 @@ FROM (
   JOIN certification_enrollments AS e ON e.id = pl.enrollment_id
   JOIN certifications AS c ON c.id = e.certification_id
   JOIN users AS actor ON actor.id = pl.created_by
+  WHERE e.status = 1
   UNION ALL
   SELECT e.enrollment_status AS activity, student.name AS user_name, c.title AS certification,
          CONCAT(e.progress_percent, '% progress') AS details,
@@ -438,6 +441,7 @@ FROM (
   FROM certification_enrollments AS e
   JOIN certifications AS c ON c.id = e.certification_id
   JOIN users AS student ON student.id = e.user_id
+  WHERE e.status = 1
   UNION ALL
   SELECT CONCAT('verification_', v.submission_status) AS activity, student.name AS user_name,
          c.title AS certification,
@@ -447,6 +451,7 @@ FROM (
   JOIN certification_enrollments AS e ON e.id = v.enrollment_id
   JOIN certifications AS c ON c.id = e.certification_id
   JOIN users AS student ON student.id = v.student_id
+  WHERE e.status = 1
 ) AS platform_activity
 ORDER BY created_at DESC
 LIMIT ?`, limit)
@@ -487,8 +492,9 @@ SELECT
    JOIN mentor_student_mapping m ON m.student_id = e.user_id AND m.status = 1
    WHERE m.mentor_id = ? AND e.status = 1 AND e.enrollment_status = 'verified'),
   (SELECT COUNT(*) FROM certification_verifications v
+   JOIN certification_enrollments e ON e.id = v.enrollment_id
    JOIN mentor_student_mapping m ON m.student_id = v.student_id AND m.status = 1
-   WHERE m.mentor_id = ? AND v.submission_status = 'pending')
+   WHERE m.mentor_id = ? AND v.submission_status = 'pending' AND e.status = 1)
 `, mentorID, mentorID, mentorID, mentorID).Scan(
 		&result.TotalAssignedStudents, &result.ActiveStudents,
 		&result.CompletedCertifications, &result.PendingVerificationRequests,
@@ -505,7 +511,7 @@ func (r *ManagementRepository) MentorRecentProgress(
 	limit int,
 ) ([]models.ProgressActivity, error) {
 	return r.progressActivity(ctx, `
-WHERE m.mentor_id = ? AND m.status = 1`, []any{mentorID}, limit)
+WHERE m.mentor_id = ? AND m.status = 1 AND e.status = 1`, []any{mentorID}, limit)
 }
 
 func (r *ManagementRepository) MentorStudents(
@@ -642,9 +648,10 @@ JOIN certification_enrollments e ON e.user_id = u.id AND e.status = 1
 WHERE m.mentor_id = ? AND m.status = 1 AND u.status = 1
   AND (EXISTS (
          SELECT 1 FROM certification_verifications v
-         WHERE v.student_id = u.id AND v.submission_status = 'pending'
+         JOIN certification_enrollments ve ON ve.id = v.enrollment_id
+         WHERE v.student_id = u.id AND v.submission_status = 'pending' AND ve.status = 1
        )
-       OR (e.enrollment_status IN ('enrolled', 'in_progress', 'pending_completion')
+       OR (e.enrollment_status IN ('enrolled', 'in_progress')
            AND e.updated_at < DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 14 DAY)))
 ORDER BY u.name, u.id LIMIT ?`, mentorID, limit)
 	if err != nil {
@@ -706,7 +713,7 @@ FROM certification_progress_logs pl
 JOIN certification_enrollments e ON e.id = pl.enrollment_id
 JOIN certifications c ON c.id = e.certification_id
 JOIN users u ON u.id = e.user_id
-WHERE u.id = ?
+WHERE u.id = ? AND e.status = 1
 ORDER BY pl.created_at DESC, pl.id DESC LIMIT ?`, studentID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query student progress activity: %w", err)
@@ -743,7 +750,7 @@ func (r *ManagementRepository) studentVerificationHistory(
 ) ([]models.Verification, error) {
 	rows, err := r.db.QueryContext(
 		ctx,
-		verificationSelect+` WHERE v.student_id = ? ORDER BY v.submitted_at DESC, v.id DESC`,
+		verificationSelect+` WHERE v.student_id = ? AND e.status = 1 ORDER BY v.submitted_at DESC, v.id DESC`,
 		studentID,
 	)
 	if err != nil {

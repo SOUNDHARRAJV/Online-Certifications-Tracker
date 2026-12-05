@@ -158,13 +158,13 @@ func TestCertificationAdminOperationsRejectStudentMentorAndAnonymous(t *testing.
 
 func TestListCertificationsFiltersAndPaginates(t *testing.T) {
 	db, mock := authTestDB(t)
-	where := "status = ? AND title LIKE ? AND category = ? AND provider = ? AND difficulty = ?"
+	where := "status = ? AND enrollment_open = ? AND title LIKE ? AND category = ? AND provider = ? AND difficulty = ?"
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM certifications WHERE "+where)).
-		WithArgs(uint8(1), "%cloud%", "Cloud", "Acme", "intermediate").
+		WithArgs(uint8(1), uint8(1), "%cloud%", "Cloud", "Acme", "intermediate").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
 	listQuery := certificationSelectForTest + " WHERE " + where + " ORDER BY title ASC LIMIT ? OFFSET ?"
 	mock.ExpectQuery(regexp.QuoteMeta(listQuery)).
-		WithArgs(uint8(1), "%cloud%", "Cloud", "Acme", "intermediate", 2, int64(2)).
+		WithArgs(uint8(1), uint8(1), "%cloud%", "Cloud", "Acme", "intermediate", 2, int64(2)).
 		WillReturnRows(certificationRows(1))
 
 	response := performJSONRequest(
