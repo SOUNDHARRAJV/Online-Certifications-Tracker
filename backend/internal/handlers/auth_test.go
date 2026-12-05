@@ -214,6 +214,9 @@ func TestLoginCredentialAndDisabledAccountResponses(t *testing.T) {
 			if tt.wantStatus == http.StatusOK && (strings.Contains(response.Body.String(), "password_hash") || strings.Contains(response.Body.String(), hash)) {
 				t.Fatalf("login response exposed password hash: %s", response.Body)
 			}
+			if tt.wantStatus == http.StatusOK && !strings.Contains(response.Body.String(), `"status":1`) {
+				t.Fatalf("login response omitted active account status: %s", response.Body)
+			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatalf("unmet SQL expectations: %v", err)
 			}

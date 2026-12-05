@@ -181,6 +181,50 @@ SELECT EXISTS(
 	}
 }
 
+func TestStudentCannotModifyAnotherStudentsEnrollment(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+	}{
+		{
+			name:   "status",
+			method: http.MethodPatch,
+			path:   "/api/enrollments/17/status",
+			body:   `{"status":"in_progress"}`,
+		},
+		{
+			name:   "progress",
+			method: http.MethodPost,
+			path:   "/api/enrollments/17/progress",
+			body:   `{"progress_percent":80}`,
+		},
+		{
+			name:   "proof",
+			method: http.MethodPost,
+			path:   "/api/enrollments/17/proof",
+			body:   `{"proof_reference":"CERT-123"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, mock := authTestDB(t)
+			expectEnrollmentByID(mock, 17, enrollmentRows(17, 9, 42, "in_progress", 1, 60, nil))
+			response := performJSONRequest(
+				authTestRouter(t, db), tt.method, tt.path, tt.body,
+				issueRoleToken(t, db, models.RoleStudent),
+			)
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403; body=%s", response.Code, response.Body)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("unmet SQL expectations: %v", err)
+			}
+		})
+	}
+}
+
 func TestEnrollmentHistoryIsPaginatedAndScopedToAuthenticatedStudent(t *testing.T) {
 	db, mock := authTestDB(t)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ? AND certification_enrollments.status = 1")).

@@ -40,6 +40,7 @@ func TestMySQLConcurrentEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load local database configuration: %v", err)
 	}
+	requireIntegrationDatabase(t, cfg)
 	db, err := database.Connect(cfg)
 	if err != nil {
 		t.Fatalf("connect to MySQL integration database: %v", err)

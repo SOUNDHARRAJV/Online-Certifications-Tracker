@@ -65,6 +65,15 @@ export function UserIcon({ className = 'h-5 w-5' }) {
   );
 }
 
+export function SettingsIcon({ className = 'h-5 w-5' }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+      <circle cx="12" cy="12" r="3" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M19.4 15a1.7 1.7 0 00.34 1.88l.06.06-1.7 2.94-.08-.03a1.7 1.7 0 00-1.83.37l-.06.06h-3.4l-.03-.08a1.7 1.7 0 00-1.37-1.1 1.7 1.7 0 00-1.46.63l-.06.07-2.94-1.7.03-.08a1.7 1.7 0 00-.37-1.83l-.06-.06v-3.4l.08-.03a1.7 1.7 0 001.1-1.37 1.7 1.7 0 00-.63-1.46l-.07-.06 1.7-2.94.08.03a1.7 1.7 0 001.83-.37l.06-.06h3.4l.03.08a1.7 1.7 0 001.37 1.1 1.7 1.7 0 001.46-.63l.06-.07 2.94 1.7-.03.08a1.7 1.7 0 00.37 1.83l.06.06v3.4l-.08.03a1.7 1.7 0 00-1.1 1.37z" />
+    </svg>
+  );
+}
+
 export function MenuIcon({ className = 'h-5 w-5' }) {
   return (
     <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>

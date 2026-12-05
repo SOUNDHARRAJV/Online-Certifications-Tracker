@@ -1,9 +1,3 @@
-CREATE DATABASE IF NOT EXISTS online_certifications_tracker
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_0900_ai_ci;
-
-USE online_certifications_tracker;
-
 CREATE TABLE IF NOT EXISTS users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   name VARCHAR(150) NOT NULL,

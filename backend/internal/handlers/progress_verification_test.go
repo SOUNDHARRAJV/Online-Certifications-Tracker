@@ -178,6 +178,31 @@ WHERE id = ? AND user_id = ? AND status = 1`)).
 		}
 	})
 
+	t.Run("duplicate proof submission is rejected", func(t *testing.T) {
+		db, mock := authTestDB(t)
+		expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "submitted", 1, 100, nil))
+		mock.ExpectBegin()
+		mock.ExpectQuery(regexp.QuoteMeta(`
+SELECT progress_percent, enrollment_status, status
+FROM certification_enrollments
+WHERE id = ? AND user_id = ?
+FOR UPDATE`)).WithArgs(uint64(17), uint64(2)).
+			WillReturnRows(sqlmock.NewRows([]string{"progress_percent", "enrollment_status", "status"}).
+				AddRow(100, "submitted", 1))
+		mock.ExpectRollback()
+
+		response := performJSONRequest(
+			authTestRouter(t, db), http.MethodPost, "/api/enrollments/17/proof",
+			`{"proof_reference":"CERT-123"}`, issueRoleToken(t, db, models.RoleStudent),
+		)
+		if response.Code != http.StatusConflict {
+			t.Fatalf("status = %d, want 409; body=%s", response.Code, response.Body)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatalf("unmet SQL expectations: %v", err)
+		}
+	})
+
 	t.Run("mentor pending list is scoped to active assignments", func(t *testing.T) {
 		db, mock := authTestDB(t)
 		mock.ExpectQuery(regexp.QuoteMeta(verificationSelectForTest + ` WHERE v.submission_status = 'pending' AND e.status = 1 AND EXISTS (

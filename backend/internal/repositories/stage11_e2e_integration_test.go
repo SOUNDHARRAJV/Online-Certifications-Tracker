@@ -36,6 +36,7 @@ func TestMySQLStage11ProfileDashboardAndVerificationHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load config: %v", err)
 	}
+	requireIntegrationDatabase(t, cfg)
 	db, err := database.Connect(cfg)
 	if err != nil {
 		t.Fatalf("connect mysql: %v", err)

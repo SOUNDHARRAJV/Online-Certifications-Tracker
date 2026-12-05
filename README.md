@@ -34,9 +34,16 @@ Online Certifications Tracker replaces scattered spreadsheets with a role-based 
 | **Testing** | Go `testing` + `go-sqlmock` + MySQL integration suite, Vitest + React Testing Library |
 | **Containers** | Multi-stage Dockerfiles (`backend/Dockerfile`, `frontend/Dockerfile`) + `docker-compose.yml` |
 
+## 4. Prerequisites
+
+- Go 1.23 or newer.
+- Node.js and npm.
+- MySQL 8.0.16 or newer and the MySQL command-line client.
+- Git for cloning the repository. Docker Compose is optional.
+
 ---
 
-## 4. Architecture
+## 5. Architecture
 
 ```mermaid
 flowchart LR
@@ -49,7 +56,7 @@ Backend layers follow clean separation of concerns:
 
 ---
 
-## 5. Folder Structure
+## 6. Folder Structure
 
 ```text
 online-certifications-tracker/
@@ -96,7 +103,7 @@ online-certifications-tracker/
 
 ---
 
-## 6. Database Overview
+## 7. Database Overview
 
 Core tables in `database/schema.sql`:
 
@@ -109,7 +116,7 @@ Core tables in `database/schema.sql`:
 
 ---
 
-## 7. Backend Installation
+## 8. Backend Installation
 
 ```powershell
 Set-Location backend
@@ -134,7 +141,7 @@ Verify health: `GET http://localhost:8080/api/health` → `{"database":"connecte
 
 ---
 
-## 8. Frontend Installation
+## 9. Frontend Installation
 
 ```powershell
 Set-Location frontend
@@ -146,7 +153,7 @@ Optionally create `frontend/.env` with `VITE_API_BASE_URL=http://localhost:8080/
 
 ---
 
-## 9. Environment Variables
+## 10. Environment Variables
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -165,14 +172,25 @@ Optionally create `frontend/.env` with `VITE_API_BASE_URL=http://localhost:8080/
 
 ---
 
-## 10. Database Setup
+## 11. Database Setup
 
 ### Fresh installation
 
 ```powershell
-mysql --user=root --password --execute="source database/schema.sql"
+mysql --user=root --password --execute="CREATE DATABASE IF NOT EXISTS online_certifications_tracker CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+mysql --user=root --password --database=online_certifications_tracker --execute="source database/schema.sql"
 mysql --user=root --password --database=online_certifications_tracker --execute="source database/seed.sql"
 ```
+
+`schema.sql` and `seed.sql` use the database selected by the MySQL client; neither script switches databases. To initialize a fresh isolated integration database, run:
+
+```powershell
+mysql --user=root --password --execute="CREATE DATABASE IF NOT EXISTS online_certifications_tracker_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+mysql --user=root --password --database=online_certifications_tracker_test --execute="source database/schema.sql"
+mysql --user=root --password --database=online_certifications_tracker_test --execute="source database/seed.sql"
+```
+
+Only seed the test database when the demonstration accounts and fixtures are absent. Never point integration tests at the development database.
 
 ### Upgrading an older database
 
@@ -212,7 +230,7 @@ All local seed accounts in `database/seed.sql` use the development password `pas
 
 ---
 
-## 11. API Documentation
+## 12. API Documentation
 
 See [docs/api-demos.md](docs/api-demos.md) for three executable PowerShell/HTTP demonstrations (Happy Path, IDOR Protection, and Illegal Transition / Double Submission).
 
@@ -279,7 +297,7 @@ See [docs/api-demos.md](docs/api-demos.md) for three executable PowerShell/HTTP 
 
 ---
 
-## 12. Authentication Workflow
+## 13. Authentication Workflow
 
 1. User submits credentials to `POST /api/auth/login`.
 2. Backend validates email, enforces password length bounds, verifies `status == 1`, checks bcrypt hash, and signs a 24-hour HS256 JWT containing `sub` (user ID) and `role`.
@@ -289,7 +307,7 @@ See [docs/api-demos.md](docs/api-demos.md) for three executable PowerShell/HTTP 
 
 ---
 
-## 13. Role-Based Access
+## 14. Role-Based Access
 
 | Capability | Student | Mentor | Admin |
 | --- | --- | --- | --- |
@@ -303,7 +321,7 @@ Frontend `ProtectedRoute` guards prevent unauthorized navigation, while Go middl
 
 ---
 
-## 14. Testing Instructions
+## 15. Testing Instructions
 
 ### Backend unit & handler tests
 
@@ -319,9 +337,12 @@ Requires a running MySQL 8.0+ database configured in `backend/.env` with `databa
 
 ```powershell
 Set-Location backend
+$env:DB_NAME = "online_certifications_tracker_test"
 $env:MYSQL_INTEGRATION = "1"
 go test ./internal/repositories ./internal/routes -run 'TestMySQL' -v -count=1
 ```
+
+The integration tests refuse to connect unless `DB_NAME` is exactly `online_certifications_tracker_test`. Do not run these tests against `online_certifications_tracker`. Apply the final `database/schema.sql` directly to a fresh test database; do not run migrations 001–007 against it.
 
 ### Frontend unit, component & build checks
 
@@ -333,7 +354,7 @@ npm run build
 
 ---
 
-## 15. Production Build
+## 16. Production Build
 
 ### Backend optimized binary
 
@@ -354,7 +375,7 @@ npm run build
 
 ---
 
-## 16. Deployment Instructions
+## 17. Deployment Instructions
 
 ### Recommended Hosting Comparison (Student Portfolio Cost Analysis)
 
@@ -380,7 +401,7 @@ docker compose up -d --build
 
 ---
 
-## 17. Known Limitations
+## 18. Known Limitations
 
 - Proof submission supports verification URLs (`http://` / `https://`) and certificate reference IDs rather than binary file uploads to object storage.
 - Authentication rate limiting is in-memory per backend instance (sufficient for single-instance portfolio deployments; multi-replica production clusters should back rate limiting with Redis).
@@ -388,9 +409,13 @@ docker compose up -d --build
 
 ---
 
-## 18. Future Improvements
+## 19. Future Improvements
 
 - Add S3 / R2 presigned certificate PDF/image uploads with MIME/size validation.
 - Add email verification and password-reset flows via transactional email.
 - Add CSV/PDF reporting exports for mentors and administrators.
 - Add automated CI/CD (GitHub Actions) running `go test`, `vitest`, and container builds on pull requests.
+
+## 20. Demo Recording
+
+The 5–8 minute demonstration sequence, safe local setup, and role-by-role narration are in [docs/demo-script.md](docs/demo-script.md). No demo video is included in this repository.

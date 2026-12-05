@@ -6,8 +6,8 @@ import {
   BookOpenIcon,
   HomeIcon,
   MenuIcon,
+  SettingsIcon,
   ShieldCheckIcon,
-  UserIcon,
   UsersIcon,
 } from '../components/ui/Icons';
 import { Badge } from '../components/ui/Badge';
@@ -17,13 +17,13 @@ const NAV_BY_ROLE = {
     { to: '/student', label: 'Dashboard', icon: HomeIcon, end: true },
     { to: '/student/catalogue', label: 'Catalogue', icon: BookOpenIcon },
     { to: '/student/certifications', label: 'My Certifications', icon: AwardIcon },
-    { to: '/student/profile', label: 'Profile', icon: UserIcon },
+    { to: '/student/profile', label: 'Settings', icon: SettingsIcon },
   ],
   mentor: [
     { to: '/mentor', label: 'Dashboard', icon: HomeIcon, end: true },
     { to: '/mentor/students', label: 'Assigned Students', icon: UsersIcon },
     { to: '/mentor/verifications', label: 'Verification Centre', icon: ShieldCheckIcon },
-    { to: '/mentor/profile', label: 'Profile', icon: UserIcon },
+    { to: '/mentor/profile', label: 'Settings', icon: SettingsIcon },
   ],
   admin: [
     { to: '/admin', label: 'Dashboard', icon: HomeIcon, end: true },
@@ -32,7 +32,7 @@ const NAV_BY_ROLE = {
     { to: '/admin/users', label: 'Users', icon: UsersIcon },
     { to: '/admin/mentors', label: 'Mentor Assignments', icon: BookOpenIcon },
     { to: '/admin/verifications', label: 'Verifications', icon: ShieldCheckIcon },
-    { to: '/admin/profile', label: 'Profile', icon: UserIcon },
+    { to: '/admin/profile', label: 'Settings', icon: SettingsIcon },
   ],
 };
 

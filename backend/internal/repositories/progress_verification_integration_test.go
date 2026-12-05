@@ -40,6 +40,7 @@ func TestMySQLProgressAndVerificationWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load local database configuration: %v", err)
 	}
+	requireIntegrationDatabase(t, cfg)
 	db, err := database.Connect(cfg)
 	if err != nil {
 		t.Fatalf("connect to MySQL integration database: %v", err)
@@ -140,6 +141,9 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 	if proof.Status != "pending" || proof.StudentID != studentID {
 		t.Fatalf("proof submission = %+v; want pending and owned by student", proof)
 	}
+	if _, err := repository.SubmitProof(ctx, first.ID, studentID, "https://cert.example/duplicate", ""); !errors.Is(err, ErrAlreadySubmitted) {
+		t.Fatalf("duplicate proof submission error = %v, want ErrAlreadySubmitted", err)
+	}
 	if err := repository.DecideVerification(ctx, proof.ID, mentorID+10000000, false, true, ""); !errors.Is(err, ErrMentorNotAssigned) {
 		t.Fatalf("unassigned reviewer decision = %v, want ErrMentorNotAssigned", err)
 	}
@@ -179,7 +183,8 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 		rejected.ReviewerID == nil || *rejected.ReviewerID != mentorID || rejected.DecidedAt == nil {
 		t.Fatalf("rejection audit record = %+v, error = %v", rejected, err)
 	}
-	if _, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-RESUBMIT-"+suffix); err != nil {
+	resubmitted, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-RESUBMIT-"+suffix)
+	if err != nil {
 		t.Fatalf("resubmit proof after rejection: %v", err)
 	}
 	var auditEntries int
@@ -189,5 +194,14 @@ SELECT COUNT(*) FROM certification_verifications WHERE enrollment_id = ?`, secon
 	}
 	if auditEntries != 2 {
 		t.Fatalf("verification audit entries = %d, want rejected and resubmitted records", auditEntries)
+	}
+	if _, err := db.ExecContext(ctx, `
+UPDATE mentor_student_mapping
+SET status = 0, ended_at = CURRENT_TIMESTAMP
+WHERE mentor_id = ? AND student_id = ? AND status = 1`, mentorID, studentID); err != nil {
+		t.Fatalf("end mentor assignment: %v", err)
+	}
+	if err := repository.DecideVerification(ctx, resubmitted.ID, mentorID, false, true, ""); !errors.Is(err, ErrMentorNotAssigned) {
+		t.Fatalf("decision after mentor assignment ended = %v, want ErrMentorNotAssigned", err)
 	}
 }

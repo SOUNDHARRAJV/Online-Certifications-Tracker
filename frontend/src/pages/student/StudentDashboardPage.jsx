@@ -14,6 +14,21 @@ import {
   ClockIcon,
 } from '../../components/ui/Icons';
 
+function getActivityBadgeClass(activity, details) {
+  if (activity === 'verification_approved') {
+    return 'bg-emerald-100 text-emerald-800';
+  }
+  if (activity === 'verification_rejected') {
+    return 'bg-rose-100 text-rose-800';
+  }
+  if (activity === 'progress') {
+    return /^100(?:\.0+)?%\s+progress\b/i.test(details || '')
+      ? 'bg-emerald-100 text-emerald-800'
+      : 'bg-sky-100 text-sky-800';
+  }
+  return 'bg-slate-100 text-slate-700';
+}
+
 export function StudentDashboardPage() {
   const { user } = useAuth();
   const [dashboard, setDashboard] = useState(null);
@@ -176,7 +191,9 @@ export function StudentDashboardPage() {
                     <p className="mt-0.5 text-xs text-slate-600">{item.details}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-3 text-xs text-slate-500">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-medium capitalize text-slate-700">
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-medium capitalize ${getActivityBadgeClass(item.activity, item.details)}`}
+                    >
                       {item.activity.replace(/_/g, ' ')}
                     </span>
                     <span>{formatDateTime(item.created_at)}</span>

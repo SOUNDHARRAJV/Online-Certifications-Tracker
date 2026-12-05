@@ -1,5 +1,3 @@
-USE online_certifications_tracker;
-
 -- Development-only credentials: every seeded account uses the bcrypt hash for "password".
 -- Replace these credentials before using the database outside a disposable local environment.
 START TRANSACTION;

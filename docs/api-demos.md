@@ -419,3 +419,262 @@ Expected error response (`409 Conflict`):
 ```json
 { "message": "Enrollment is not in submitted state or verification was already decided" }
 ```
+
+At least one field is required. Submission creates a pending verification request and changes the enrollment status to `submitted`.
+
+## Review a verification
+
+Assigned mentors see only their mapped students' pending requests; admins see all pending requests.
+
+```http
+GET http://localhost:8080/api/verifications/pending
+Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
+```
+
+Retrieve a request and its submitted proof with `GET /api/verifications/:id`. The owning student, the assigned mentor, or an admin may retrieve it.
+
+An assigned mentor or admin can approve:
+
+```http
+POST http://localhost:8080/api/verifications/123/approve
+Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
+```
+
+Or reject with a mandatory reason:
+
+```http
+POST http://localhost:8080/api/verifications/123/reject
+Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "reason": "The certificate name does not match the student's profile."
+}
+```
+
+Each decision records the reviewer and timestamp with the original proof. Rejected submissions remain in the audit history, and the student may submit new proof after correction. Repeated or conflicting decisions return `409 Conflict`. Only approval sets enrollment status to `verified` and completion status to `completed`.
+
+## Admin and mentor management (Stage 8)
+
+Every request below requires `Authorization: Bearer <JWT_TOKEN>`. Admin endpoints return `403 Forbidden` to students and mentors; mentor endpoints return `403 Forbidden` to students and admins.
+
+### Assign or reassign a mentor
+
+Only active accounts with matching `mentor` and `student` roles can be assigned. Reassignment ends the previous active row and inserts a new row so the full assignment history remains available.
+
+```http
+POST http://localhost:8080/api/admin/mentor-assignments
+Authorization: Bearer <ADMIN_JWT_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "mentor_id": 3,
+  "student_id": 5
+}
+```
+
+`GET /api/admin/mentor-assignments?page=1&page_size=20` lists active and ended assignments. `DELETE /api/admin/mentor-assignments/12` ends an active assignment; it never deletes the record. A duplicate active pair returns `409 Conflict`.
+
+### Mentor dashboard and assigned students
+
+```http
+GET http://localhost:8080/api/mentor/dashboard
+Authorization: Bearer <MENTOR_JWT_TOKEN>
+```
+
+The response includes assigned/active student counts, completed certifications, pending verifications, recent progress, and students needing attention. All statistics are calculated from current MySQL records.
+
+```http
+GET http://localhost:8080/api/mentor/students?page=1&page_size=20
+Authorization: Bearer <MENTOR_JWT_TOKEN>
+```
+
+```http
+GET http://localhost:8080/api/mentor/students/5
+Authorization: Bearer <MENTOR_JWT_TOKEN>
+```
+
+The student detail contains safe profile fields, active enrollments and their current progress, recent progress activity, and the student's proof/review history. Request progress history using `GET /api/enrollments/:enrollment_id/progress`; review a submitted proof using the Stage 7 verification endpoints. A mentor receives `404 Not Found` for a student without an active assignment.
+
+### Admin dashboard and user management
+
+```http
+GET http://localhost:8080/api/admin/dashboard
+Authorization: Bearer <ADMIN_JWT_TOKEN>
+```
+
+The response contains total users, students, mentors, certifications, active enrollments, completed certifications, pending verification requests, and recent platform activity; counts come from MySQL queries.
+
+```http
+GET http://localhost:8080/api/admin/users?search=casey&role=student&page=1&page_size=20
+Authorization: Bearer <ADMIN_JWT_TOKEN>
+```
+
+Search is case-insensitive according to the database collation. The optional role filter is `student`, `mentor`, or `admin`. User list/detail responses omit password hashes.
+
+```http
+GET http://localhost:8080/api/admin/users/5
+Authorization: Bearer <ADMIN_JWT_TOKEN>
+```
+
+Activate or deactivate an account:
+
+```http
+PATCH http://localhost:8080/api/admin/users/5/status
+Authorization: Bearer <ADMIN_JWT_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "status": 0
+}
+```
+
+Role changes use `PATCH /api/admin/users/:id/role` with `{"role":"mentor"}`. An admin cannot deactivate themself, change their own role, remove the last active admin, or change a user's role while that user has an active mentor assignment. Deactivated users' existing tokens stop working on their next request.
+
+### Manual role and reassignment checks
+
+1. Log in using the seeded admin `avery.admin@example.test` and mentor `morgan.mentor@example.test` accounts in a disposable local database.
+2. Assign mentor ID `3` to student ID `5`, list assignments, and verify an active assignment appears.
+3. Assign a different mentor to student `5`; verify the prior row has `active:false` and an end timestamp while the new row is active. Repeating the current assignment should return `409`.
+4. Log in as the mentor and load `/api/mentor/students/5`; then request a student without an assignment and verify `404`.
+5. Try admin routes with a student/mentor token and mentor routes with an admin token; verify `403`.
+6. Deactivate a test account, then retry with its existing token and verify `401`. Reactivate it and log in again.
+7. Compare dashboard totals with SQL counts from `users`, `certifications`, `certification_enrollments`, and pending `certification_verifications`; verify counts update after changing test records.
+
+Seed passwords are development-only and documented in the root README; use only a disposable database.
+
+## Complete workflow and acceptance examples
+
+These examples use the actual `/api` routes and response envelopes. Replace path IDs with the IDs returned by earlier requests. All requests below require a bearer JWT unless explicitly marked public. Use the `admin` token for certification management, the `student` token for enrollment/progress/proof actions, and a `mentor` token assigned to the student for review.
+
+### Successful workflow (including a rejected proof followed by approval)
+
+1. **Admin creates and edits an open certification.** `POST /api/certifications` requires an admin JWT:
+
+   ```http
+   POST http://localhost:8080/api/certifications
+   Authorization: Bearer <ADMIN_JWT>
+   Content-Type: application/json
+   ```
+
+   ```json
+   {
+     "title": "Workflow Demo Certification",
+     "description": "A demo course used to verify the complete workflow.",
+     "provider": "Demo Provider",
+     "category": "Workflow Testing",
+     "difficulty": "beginner",
+     "duration": 8,
+     "skills": ["API integration"],
+     "enrollment_open": 1,
+     "status": 1
+   }
+   ```
+
+   Expected: `201 Created`, `{"certification":{...}}`. The returned certification object contains its generated `id`, values above, `created_by`, timestamps and `status`. Edit that record using `PUT /api/certifications/{certification_id}` with an admin JWT; omitted fields stay unchanged:
+
+   ```json
+   {"title":"Workflow Demo Certification - Updated","enrollment_open":1}
+   ```
+
+   Expected: `200 OK`, `{"certification":{...}}` with the edited title and open enrollment. Enrollment availability can also be closed by sending `{"enrollment_open":0}` in the same `PUT`, then reopened with `{"enrollment_open":1}`.
+
+2. **Student discovers and enrolls.** `GET /api/certifications` is public and returns the active catalogue. Enrollment requires a student JWT:
+
+   ```http
+   POST http://localhost:8080/api/enrollments
+   Authorization: Bearer <STUDENT_JWT>
+   Content-Type: application/json
+   ```
+
+   ```json
+   {"certification_id": 42}
+   ```
+
+   Replace `42` with the ID returned by certification creation. Expected: `201 Created`, `{"enrollment":{...}}` with a generated `id`, `student_id` from the JWT, certification summary, `progress_percent:0`, `status:"enrolled"`, and `active:true`.
+
+3. **Student records progress and reads its history.** `POST /api/enrollments/{enrollment_id}/progress` requires the owning student's JWT:
+
+   ```json
+   {
+     "progress_percent": 100,
+     "current_module": "Final assessment",
+     "completed_modules": ["Course modules", "Final assessment"],
+     "note": "Completed the course."
+   }
+   ```
+
+   Expected: `201 Created`, `{"progress":{...}}`; the record has `progress_percent:100` and `enrollment_status:"pending_completion"`. `GET /api/enrollments/{enrollment_id}/progress` with the same student JWT returns `200 OK`, `{"progress":[...]}` in chronological order.
+
+4. **Student submits proof.** `POST /api/enrollments/{enrollment_id}/proof` requires the owning student's JWT and an enrollment at 100%:
+
+   ```json
+   {"proof_reference":"DEMO-CERT-2026"}
+   ```
+
+   Expected: `201 Created`, `{"verification":{...}}` with the same `enrollment_id`, `student_id` from the JWT, `status:"pending"`, and the submitted `proof_reference`.
+
+5. **Assigned mentor rejects with a reason, then approves the corrected resubmission.** `GET /api/verifications/pending` requires a mentor or admin JWT; mentors only receive assigned students' requests. To reject, send `POST /api/verifications/{verification_id}/reject` with the assigned mentor's JWT:
+
+   ```json
+   {"reason":"Please provide an official certificate verification URL."}
+   ```
+
+   Expected: `200 OK`, `{"verification":{...}}` with `status:"rejected"`, `reviewer_id`, `decided_at`, and `rejection_reason`. The student may resubmit proof for the rejected enrollment. The assigned mentor can then approve the new pending verification using `POST /api/verifications/{new_verification_id}/approve` with no body.
+
+   Expected: `200 OK`, `{"verification":{...}}` with `status:"approved"` and the reviewer ID. `GET /api/enrollments/{enrollment_id}` as the student returns the updated enrollment with `status:"verified"` and `completion_status:"completed"`.
+
+6. **Admin uses the implemented delete behavior.** `DELETE /api/certifications/{certification_id}` requires an admin JWT. Expected: `200 OK`, `{"message":"Certification deactivated"}`. This is a soft deactivation: the certification disappears from public active listings, while prior enrollment and verification history remain stored.
+
+### IDOR attempt: another student's enrollment returns 403
+
+First obtain a student JWT for a different student from the one who owns the enrollment. Do not send an ownership ID in the request body; ownership is derived from the JWT.
+
+```http
+GET http://localhost:8080/api/enrollments/<OTHER_STUDENTS_ENROLLMENT_ID>/progress
+Authorization: Bearer <DIFFERENT_STUDENT_JWT>
+```
+
+Expected: `403 Forbidden`, `{"message":"Insufficient permissions"}`. The same ownership check protects enrollment details, progress writes, proof submission, and verification history.
+
+### Invalid status transition is rejected
+
+Student lifecycle transitions cannot mark completion as verified; verification must use the audited approval endpoint.
+
+```http
+PATCH http://localhost:8080/api/enrollments/<OWN_ENROLLMENT_ID>/status
+Authorization: Bearer <STUDENT_JWT>
+Content-Type: application/json
+```
+
+```json
+{"status":"verified"}
+```
+
+Expected: `409 Conflict`, `{"message":"Invalid enrollment status transition"}`. A valid `{"status":"in_progress"}` transition from `enrolled` returns `200 OK` with `{"enrollment":{...}}`.
+
+### Duplicate proof submission is rejected
+
+After the first proof submission changes the enrollment to `submitted`, submitting a second proof before a rejection/resubmission opportunity is blocked:
+
+```http
+POST http://localhost:8080/api/enrollments/<SUBMITTED_ENROLLMENT_ID>/proof
+Authorization: Bearer <OWNING_STUDENT_JWT>
+Content-Type: application/json
+```
+
+```json
+{"proof_reference":"DUPLICATE-ATTEMPT"}
+```
+
+Expected: `409 Conflict`, `{"message":"Enrollment must be at 100% and awaiting proof"}`. The original verification record remains in the audit history.
+
+### Duplicate verification decision is rejected
+
+Repeating an approve/reject decision for an already-decided verification requires a mentor or admin JWT and returns `409 Conflict`, `{"message":"Verification has already been decided"}`. The original reviewer, decision timestamp, and proof remain unchanged.
