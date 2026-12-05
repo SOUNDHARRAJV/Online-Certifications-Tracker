@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -129,6 +130,11 @@ func TestMySQLIECCEndToEndCompliance(t *testing.T) {
 	}
 
 	// 3. Admin creates an active open cert, a closed active cert, and soft-deletes a third cert.
+	cfg.ProofUploadDir = t.TempDir()
+	router = gin.New()
+	if err := routes.Register(router, db, cfg); err != nil {
+		t.Fatalf("re-register routes with temp proof dir: %v", err)
+	}
 	createRes := doJSON(t, router, http.MethodPost, "/api/certs", `{
 		"title":"E2E Go Security `+suffix+`",
 		"description":"End-to-end test certification",
@@ -313,6 +319,47 @@ func TestMySQLIECCEndToEndCompliance(t *testing.T) {
 	}
 	if res := doJSON(t, router, http.MethodPut, "/api/admin/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":90,"reason":"Break check"}`, adminToken); res.Code != http.StatusConflict {
 		t.Fatalf("verified admin override = %d, want 409", res.Code)
+	}
+
+	// 10b. Multipart PDF proof upload + authenticated download + IDOR 403 on Taylor's assigned enrollment.
+	if res := doJSON(t, router, http.MethodPut, "/api/enrollments/"+u64(assignedEnr.Enrollment.ID)+"/progress", `{"progress_percent":100,"current_module":"Final","note":"Ready"}`, taylorToken); res.Code != http.StatusCreated {
+		t.Fatalf("taylor 100%% progress = %d, body=%s", res.Code, res.Body)
+	}
+	var mpBody bytes.Buffer
+	mpWriter := multipart.NewWriter(&mpBody)
+	part, err := mpWriter.CreateFormFile("file", "taylor-cert.pdf")
+	if err != nil {
+		t.Fatalf("create multipart file: %v", err)
+	}
+	_, _ = part.Write([]byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"))
+	_ = mpWriter.WriteField("proof_reference", "PDF-"+suffix)
+	_ = mpWriter.Close()
+	mpReq := httptest.NewRequest(http.MethodPost, "/api/enrollments/"+u64(assignedEnr.Enrollment.ID)+"/submit", &mpBody)
+	mpReq.Header.Set("Content-Type", mpWriter.FormDataContentType())
+	mpReq.Header.Set("Authorization", "Bearer "+taylorToken)
+	mpRec := httptest.NewRecorder()
+	router.ServeHTTP(mpRec, mpReq)
+	if mpRec.Code != http.StatusCreated {
+		t.Fatalf("multipart submit = %d, body=%s", mpRec.Code, mpRec.Body.String())
+	}
+	var pdfVer struct {
+		Verification struct {
+			ID           uint64 `json:"id"`
+			ProofFileURL string `json:"proof_file_url"`
+		} `json:"verification"`
+	}
+	mustDecode(t, mpRec.Body.Bytes(), &pdfVer)
+	if pdfVer.Verification.ProofFileURL == "" {
+		t.Fatalf("missing proof_file_url in response: %s", mpRec.Body.String())
+	}
+	if dl := doJSON(t, router, http.MethodGet, pdfVer.Verification.ProofFileURL, "", morganToken); dl.Code != http.StatusOK {
+		t.Fatalf("assigned mentor proof download = %d, want 200", dl.Code)
+	}
+	if dlIDOR := doJSON(t, router, http.MethodGet, pdfVer.Verification.ProofFileURL, "", caseyToken); dlIDOR.Code != http.StatusForbidden {
+		t.Fatalf("unrelated student proof download = %d, want 403", dlIDOR.Code)
+	}
+	if dlUnassigned := doJSON(t, router, http.MethodGet, pdfVer.Verification.ProofFileURL, "", rileyToken); dlUnassigned.Code != http.StatusForbidden {
+		t.Fatalf("unassigned mentor proof download = %d, want 403", dlUnassigned.Code)
 	}
 
 	// 11. Soft-deleted enrollment must never leak from any endpoint.

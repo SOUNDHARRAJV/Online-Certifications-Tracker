@@ -6,6 +6,8 @@
 # Go
 /backend/bin/
 /backend/vendor/
+/backend/data/
+uploads/
 *.test
 *.out
 

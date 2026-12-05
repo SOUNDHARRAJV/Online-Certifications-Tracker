@@ -1,4 +1,4 @@
-import { apiRequest } from './api';
+import { apiFetchBlob, apiRequest } from './api';
 
 export const verificationsApi = {
   pending() {
@@ -9,6 +9,9 @@ export const verificationsApi = {
   },
   getById(id) {
     return apiRequest(`/verifications/${id}`);
+  },
+  fetchProofBlob(id, download = false) {
+    return apiFetchBlob(`/verifications/${id}/proof${download ? '?download=1' : ''}`);
   },
   approve(id) {
     return apiRequest(`/verifications/${id}/approve`, {

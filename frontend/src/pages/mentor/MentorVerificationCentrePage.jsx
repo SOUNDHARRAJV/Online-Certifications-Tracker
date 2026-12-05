@@ -16,6 +16,7 @@ import { Alert, EmptyState } from '../../components/ui/Feedback';
 import { Spinner } from '../../components/ui/Spinner';
 import { TextareaField } from '../../components/ui/FormFields';
 import { ShieldCheckIcon } from '../../components/ui/Icons';
+import { ProofActions } from '../../components/ProofActions';
 
 export function MentorVerificationCentrePage() {
   const toast = useToast();
@@ -245,6 +246,7 @@ export function MentorVerificationCentrePage() {
                             <span className="font-mono">{item.proof_reference}</span>
                           </p>
                         )}
+                        <ProofActions verification={item} />
                       </div>
                     </div>
 
@@ -368,6 +370,7 @@ export function MentorVerificationCentrePage() {
                         {item.proof_reference && (
                           <span className="font-mono text-slate-700">{item.proof_reference}</span>
                         )}
+                        <ProofActions verification={item} />
                       </td>
                       <td className="px-5 py-4">
                         <Badge variant={badge.variant}>{badge.label}</Badge>

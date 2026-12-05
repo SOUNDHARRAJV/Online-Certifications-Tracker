@@ -1,26 +1,23 @@
 # Online Certifications Tracker
 
-A full-stack campus and portfolio platform for students to discover approved online certifications, track module-by-module learning progress, submit completion proof, and receive audited mentor/admin verification.
+A full-stack campus and portfolio platform enabling students to discover approved online certifications, track module-by-module learning progress, upload completion proof certificates, and receive audited mentor/administrator verification.
 
 ---
 
-## 1. Project Overview
+## 1. Project Introduction
 
-Online Certifications Tracker replaces scattered spreadsheets with a role-based workflow backed by Go, Gin, React, and MySQL 8.0:
-
-- **Students** browse the certification catalogue, enroll in courses, log non-decreasing progress milestones, submit proof at 100%, view mentor feedback/rejection reasons, and manage their profile.
-- **Mentors** monitor assigned students, inspect active enrollments and learning logs, and approve or reject submitted completion proofs with mandatory rejection reasons.
-- **Administrators** oversee platform metrics, administer the certification catalogue, manage user accounts and roles with last-admin/self-modification safeguards, and manage mentor-student allocations.
+Online Certifications Tracker replaces ad-hoc spreadsheets with a secure, role-based workflow built with **Go + Gin**, **React**, and **MySQL 8.0+**. Every state transition is server-controlled, ownership-checked on every write, and backed by MySQL transactions and audit logs.
 
 ---
 
 ## 2. Features
 
-- **Authentication & Security**: Bcrypt password hashing (8–72 bytes), HS256 JWTs (24-hour expiry), per-request MySQL active-status & role verification, per-IP rate limiting on login/registration, security headers, and strict CORS allowlisting.
-- **Certification Catalogue**: Search, category/provider/difficulty filtering, sorting, pagination, detailed view, and soft activation/deactivation.
-- **Concurrency-Safe Enrollments & Admin Assignment**: Database row locks (`FOR UPDATE`) and generated unique active-enrollment keys prevent duplicate active enrollments. Students self-enroll only in active, enrollment-open certifications; admins can assign active students to any active certification (including closed ones).
-- **Transactional Progress, Admin Override & Audited Verification**: Progress updates update the enrollment and append immutable `certification_progress_logs` rows atomically (`enrolled` → `in_progress` on the first `> 0%` update; further updates remain `in_progress`). Reaching 100% unlocks proof submission (`submitted`), and only mentor/admin approval transitions to `verified` (`completed`), while rejections return to `rejected` with a mandatory remark for resubmission. Admins can perform audited progress overrides with a mandatory reason.
-- **Mentor & Admin Dashboards**: Real-time MySQL-backed KPIs, student attention alerts, assignment history preservation, and full verification audit trails.
+- **Role-Based Workspaces**: Dedicated interfaces and API permissions for **Admin**, **Mentor / Faculty**, and **Student**.
+- **Certification Catalog Management**: Admin CRUD, soft-deletion (`status = 0`), controlled `enrollment_open` toggling, search, category/provider/difficulty filtering, sorting, and pagination.
+- **Self-Enrollment & Admin Assignment**: Concurrency-safe student self-enrollment on open certifications and direct admin assignment to active students (including closed certifications).
+- **Monotonic Progress Tracking & Timeline**: Atomic MySQL transactions update the enrollment and append immutable `certification_progress_logs` entries with `previous_progress`, `progress_percent`, `current_module`, `completed_modules`, and `note`.
+- **Certificate Proof File Upload & Verification**: Students upload PDF, JPG, or PNG certificates (validated by extension, size, and binary magic bytes) or provide verification URLs/references. Assigned mentors and admins preview/download proofs securely via authenticated endpoints and approve or reject with mandatory remarks.
+- **Audited Mentor Mapping & Admin Overrides**: Full history for mentor-student assignments (`ended_at`, active uniqueness) and explicit reason-logged admin progress overrides.
 
 ---
 
@@ -29,104 +26,132 @@ Online Certifications Tracker replaces scattered spreadsheets with a role-based 
 | Layer | Technology |
 | --- | --- |
 | **Backend** | Go 1.23+, Gin v1.10, `golang-jwt/jwt/v5`, `golang.org/x/crypto` (bcrypt), `go-sql-driver/mysql` |
-| **Frontend** | React 18, Vite 6, React Router DOM, Tailwind CSS 3 |
-| **Database** | MySQL 8.0.16+ (InnoDB, enforced `CHECK` constraints, generated columns) |
-| **Testing** | Go `testing` + `go-sqlmock` + MySQL integration suite, Vitest + React Testing Library |
-| **Containers** | Multi-stage Dockerfiles (`backend/Dockerfile`, `frontend/Dockerfile`) + `docker-compose.yml` |
+| **Frontend** | React 18, Vite 6, React Router DOM 7, Tailwind CSS 3 |
+| **Database** | MySQL 8.0+ (InnoDB, `CHECK` constraints, generated unique active keys, transactions) |
+| **Testing** | Go `testing`, `go-sqlmock`, MySQL E2E integration tests, Vitest + React Testing Library |
+| **Deployment** | Multi-stage Dockerfiles, `docker-compose.yml`, Nginx SPA reverse-proxy/static server |
 
 ---
 
 ## 4. Architecture
 
-```mermaid
-flowchart LR
-    Browser["React + Vite SPA\n(Protected Routes & Role Dashboards)"] -->|HTTPS / Bearer JWT| API["Go + Gin REST API\n(Rate Limit, CORS, Auth & RBAC Middleware)"]
-    API -->|Connection Pool / TLS| MySQL[("MySQL 8.0+\nInnoDB + Constraints + Audit Logs")]
-```
+See [docs/architecture.md](docs/architecture.md) for detailed diagrams and layer responsibilities.
 
-Backend layers follow clean separation of concerns:
-`routes` → `middleware` (CORS, SecurityHeaders, RateLimit, Authenticate, RequireRoles) → `handlers` → `services` → `repositories` → `MySQL`.
+```text
+React SPA (ProtectedRoute + Role Workspaces + Centralized API Client)
+   │  Authorization: Bearer <HS256 JWT>
+   ▼
+Go + Gin API (SecurityHeaders, CORS, RateLimit, MaxBodyBytesForPaths, Authenticate, RequireRoles)
+   │
+   ▼
+Services (Auth, Certification, Enrollment, Workflow State Machine, ProofStorage, Management)
+   │
+   ├──► MySQL 8.0+ Repositories (Parameterized SQL, Transactions, FOR UPDATE row locks)
+   └──► Non-Public Proof Storage Directory (PROOF_UPLOAD_DIR)
+```
 
 ---
 
-## 5. Folder Structure
+## 5. Repository Structure
 
 ```text
 online-certifications-tracker/
+├── .env.example
+├── .github/workflows/ci.yml            # Automated Go, MySQL, Vitest & Vite CI
+├── docker-compose.yml                  # MySQL + Backend + Frontend + persistent volumes
+├── README.md
 ├── backend/
-│   ├── cmd/server/main.go            # HTTP server, timeouts, graceful shutdown
-│   ├── database/                   # MySQL pool & optional TLS setup
+│   ├── cmd/server/main.go              # Server startup, timeouts, graceful shutdown
 │   ├── internal/
-│   │   ├── config/                   # Environment config & validation
-│   │   ├── database/                 # MySQL pool & optional TLS setup
-│   │   ├── handlers/                 # Gin HTTP handlers + sqlmock tests
-│   │   ├── middleware/               # Auth, RBAC, CORS, security headers, rate limiter
-│   │   ├── models/                   # Domain structs & JSON serialization
-│   │   ├── repositories/             # Parameterized MySQL queries & integration tests
-│   │   ├── routes/                   # Route registration + E2E MySQL integration tests
-│   │   └── services/                 # Business logic, validation, password/JWT
+│   │   ├── config/                     # Environment loading & security validation
+│   │   ├── database/                   # MySQL pool & TLS connection
+│   │   ├── handlers/                   # Gin HTTP handlers + sqlmock/upload tests
+│   │   ├── middleware/                 # JWT auth, RBAC, CORS, security headers, rate limit
+│   │   ├── models/                     # Domain models & centralized workflow state machine
+│   │   ├── repositories/               # Parameterized MySQL queries & integration tests
+│   │   ├── routes/                     # Route registration & E2E MySQL compliance test
+│   │   └── services/                   # Business logic, bcrypt, JWT, ProofStorage
 │   ├── Dockerfile
 │   └── go.mod
-├── frontend/
-│   ├── public/_redirects             # Netlify / Cloudflare Pages SPA fallback
-│   ├── src/
-│   │   ├── components/               # ProtectedRoute & reusable UI primitives
-│   │   ├── context/                  # AuthContext & ToastContext
-│   │   ├── layouts/                  # Responsive DashboardLayout & navigation
-│   │   ├── pages/                    # Auth, Profile, Student, Mentor, Admin pages
-│   │   ├── services/                 # Centralized API client & domain APIs
-│   │   ├── test/                     # Vitest unit & component tests
-│   │   └── utils/                    # Auth token helpers & safe URL/status formatters
-│   ├── Dockerfile
-│   ├── nginx.conf                    # Production Nginx SPA & security config
-│   ├── vercel.json                   # Vercel SPA rewrite rules
-│   └── package.json
 ├── database/
-│   ├── schema.sql                    # Full MySQL 8.0+ schema
-│   ├── seed.sql                      # Local development seed data
-│   ├── production_user.sql           # Least-privilege MySQL user template
-│   └── migrations/                   # Versioned incremental SQL migrations (001–006)
+│   ├── schema.sql                      # Complete MySQL 8.0+ schema
+│   ├── seed.sql                        # Idempotent dev seed data
+│   ├── production_user.sql             # Least-privilege MySQL runtime user template
+│   └── migrations/                     # Ordered migrations 001..007
 ├── docs/
-│   ├── api-demos.md                  # Executable Happy Path, IDOR & Conflict demos
-│   └── REQUIREMENT-COMPLIANCE.md     # IECC requirement traceability matrix
-├── docker-compose.yml
-├── .env.example
-└── .env.production.example
+│   ├── api-demos.md                    # Reproducible curl demonstrations
+│   ├── architecture.md                 # System & security architecture
+│   ├── database-design.md              # ER diagram, constraints, migration & rollback guide
+│   ├── demo-video-script.md            # 5–8 minute recording script
+│   ├── manual-testing.md               # QA manual verification checklist
+│   └── requirements-traceability.md    # Requirement-to-test traceability matrix
+└── frontend/
+    ├── src/
+    │   ├── components/                 # ProtectedRoute, ProofActions, UI primitives
+    │   ├── context/                    # AuthContext, ToastContext
+    │   ├── layouts/                    # Responsive DashboardLayout
+    │   ├── pages/                      # Admin, Mentor, Student, Auth & Profile pages
+    │   ├── services/                   # Centralized fetch/blob API client & domain modules
+    │   ├── test/                       # Vitest unit & workflow tests
+    │   └── utils/                      # Auth storage & XSS-safe formatters
+    ├── Dockerfile
+    ├── nginx.conf
+    └── package.json
 ```
 
 ---
 
-## 6. Database Overview
+## 6. Prerequisites
 
-Core tables in `database/schema.sql`:
-
-- `users`: Accounts (`student`, `mentor`, `admin`), unique `email`, bcrypt `password_hash`, soft `status` (`1` active / `0` inactive).
-- `certifications`: Catalogue entries with `difficulty`, `hours`, JSON `skills`, `enrollment_open`, soft `status`.
-- `mentor_student_mapping`: Mentor-student pairings with `status`, `ended_at`, and generated `active_student_id` unique key enforcing at most one active mentor per student.
-- `certification_enrollments`: Enrollments with `progress_percent` (`0`–`100`), `current_module`, JSON `completed_modules`, `enrollment_status` (`enrolled`, `in_progress`, `submitted`, `verified`, `rejected`), `proof_file` (latest submitted proof pointer), soft-delete `status` (`1` active / `0` inactive), and generated `active_user_id` unique key preventing duplicate active enrollments.
-- `certification_progress_logs`: Immutable chronological progress audit trail with `previous_progress`, `progress_percent`, `note`, and `created_by` written inside the same transaction as enrollment updates (including admin overrides).
-- `certification_verifications`: Authoritative proof URL/reference submission history, `submission_status` (`pending`, `approved`, `rejected`), `reviewer_id`, `decided_at`, and mandatory `rejection_reason` on rejection.
+- **Go**: 1.23 or higher
+- **Node.js**: 20+ (tested with Node 22/24) and `npm`
+- **MySQL**: 8.0.16+ (InnoDB + `CHECK` constraints + generated columns)
+- **Docker & Docker Compose** (optional, for containerized startup)
 
 ---
 
-## 7. Backend Installation
+## 7. MySQL Installation
+
+Install MySQL Community Server 8.0+ for your OS (or run the official `mysql:8.0` container via Docker Compose) and ensure the `MySQL80` / `mysqld` service is running on port `3306`.
+
+---
+
+## 8. Database Creation
+
+Initialize the database and all tables, constraints, and indexes using `database/schema.sql`:
 
 ```powershell
+mysql --user=root --password --execute="source database/schema.sql"
+```
+
+---
+
+## 9. Migration Instructions
+
+- **Fresh database**: Run `database/schema.sql` directly. Migrations `006` and `007` are also safe/idempotent to run on a fresh schema.
+- **Existing older database**: Back up first (`mysqldump --single-transaction ...`), then apply `database/migrations/001_certification_management.sql` through `007_proof_file_uploads.sql` in numeric order. See [docs/database-design.md](docs/database-design.md) for rollback guidance.
+
+---
+
+## 10. Seed Instructions
+
+Load reproducible, idempotent sample data (2 admins, 2 mentors, 3 students, mentor mappings, Coursera/NPTEL/LinkedIn Learning/Internal Institute certifications, and enrollments across all 5 states):
+
+```powershell
+mysql --user=root --password --database=online_certifications_tracker --execute="source database/seed.sql"
+```
+
+Re-running `database/seed.sql` uses `INSERT IGNORE` and will not create duplicate active records.
+
+---
+
+## 11. Backend Setup
+
+```powershell
+Copy-Item .env.example backend\.env
+# Edit backend\.env with your MySQL credentials and a unique 32+ byte JWT_SECRET
 Set-Location backend
 go mod download
-go test ./...
-```
-
-Copy environment configuration:
-
-```powershell
-Copy-Item ../.env.example .env
-# Edit backend/.env with your MySQL credentials and a 32+ byte JWT_SECRET
-```
-
-Start the API server:
-
-```powershell
 go run ./cmd/server
 ```
 
@@ -134,19 +159,19 @@ Verify health: `GET http://localhost:8080/api/health` → `{"database":"connecte
 
 ---
 
-## 8. Frontend Installation
+## 12. Frontend Setup
 
 ```powershell
 Set-Location frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Optionally create `frontend/.env` with `VITE_API_BASE_URL=http://localhost:8080/api`. Open `http://localhost:5173`.
+Open `http://localhost:5173`. Set `frontend/.env` (`VITE_API_BASE_URL=http://localhost:8080/api`) if your backend port differs.
 
 ---
 
-## 9. Environment Variables
+## 13. Environment Variables
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
@@ -157,240 +182,159 @@ Optionally create `frontend/.env` with `VITE_API_BASE_URL=http://localhost:8080/
 | `DB_NAME` | Yes | — | MySQL database name |
 | `DB_CONNECT_TIMEOUT` | No | `5s` | Startup ping & dial timeout |
 | `DB_TLS` | No | `false` | MySQL TLS mode (`false`, `true`, `skip-verify`, `preferred`) |
-| `APP_PORT` / `PORT` | No | `8080` | HTTP listen port (`APP_PORT` takes precedence over `PORT`) |
-| `APP_ENV` | No | `development` | `development` or `production` (enables Gin release mode) |
-| `JWT_SECRET` | Yes | — | Signing secret (minimum 32 bytes; never commit) |
-| `CORS_ALLOWED_ORIGINS` | Prod | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated allowed frontend origins |
-| `VITE_API_BASE_URL` | Frontend | `http://localhost:8080/api` | Public API base URL bundled into the React app |
+| `APP_PORT` / `PORT` | No | `8080` | Backend HTTP port (`APP_PORT` takes precedence) |
+| `APP_ENV` | No | `development` | `development` or `production` |
+| `JWT_SECRET` | Yes | — | HS256 signing secret (min 32 bytes, non-placeholder) |
+| `CORS_ALLOWED_ORIGINS` | Prod | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated explicit origins (wildcard `*` rejected in production) |
+| `PROOF_UPLOAD_DIR` | No | `data/proofs` | Non-public directory for uploaded certificate proofs |
+| `PROOF_MAX_BYTES` | No | `5242880` | Max certificate upload size in bytes (5 MiB default) |
+| `VITE_API_BASE_URL` | Frontend | `http://localhost:8080/api` | API base URL compiled into Vite bundle |
 
 ---
 
-## 10. Database Setup
+## 14. Development Startup
 
-### Fresh installation
+1. Start MySQL 8.0 and run `schema.sql` + `seed.sql`.
+2. Terminal 1: `cd backend && go run ./cmd/server`
+3. Terminal 2: `cd frontend && npm run dev`
+4. Visit `http://localhost:5173`.
 
-```powershell
-mysql --user=root --password --execute="source database/schema.sql"
-mysql --user=root --password --database=online_certifications_tracker --execute="source database/seed.sql"
+---
+
+## 15. Docker Startup
+
+```bash
+cp .env.example .env
+# Set strong DB_PASSWORD, MYSQL_ROOT_PASSWORD, JWT_SECRET (32+ chars), CORS_ALLOWED_ORIGINS=http://localhost:3000
+docker compose config
+docker compose up -d --build
 ```
 
-### Upgrading an older database
-
-Apply `database/migrations/001_certification_management.sql` through `006_iecc_workflow_alignment.sql` in order. Migration `006_iecc_workflow_alignment.sql` is idempotent and checks `INFORMATION_SCHEMA` before altering `certification_progress_logs`, so it will not fail on duplicate columns if accidentally re-applied.
-
-### Migration & recovery procedure
-
-1. **Pre-migration backup** (required before applying any DDL/DML migration):
-   ```powershell
-   mysqldump --single-transaction --routines --triggers -h <HOST> -u <USER> -p online_certifications_tracker > backup_pre_migration.sql
-   ```
-2. **Apply migration in a maintenance window**:
-   ```powershell
-   Get-Content database\migrations\006_iecc_workflow_alignment.sql -Raw | & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" --host=<HOST> --user=<USER> --password
-   ```
-3. **Post-migration verification**:
-   - Confirm zero legacy statuses remain: `SELECT DISTINCT enrollment_status FROM certification_enrollments;` (only `enrolled`, `in_progress`, `submitted`, `verified`, `rejected`).
-   - Confirm `previous_progress` exists on `certification_progress_logs`.
-4. **Rollback / recovery** if verification fails:
-   ```powershell
-   Get-Content backup_pre_migration.sql -Raw | & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" --host=<HOST> --user=<USER> --password online_certifications_tracker
-   ```
-
-### Production database hardening & backup
-
-1. Create a least-privilege application account using `database/production_user.sql` (`SELECT, INSERT, UPDATE, DELETE` only).
-2. Enable `DB_TLS=true` when connecting to managed cloud MySQL instances.
-3. Ensure `APP_ENV=production` is set along with an explicit `CORS_ALLOWED_ORIGINS` allowlist and a non-placeholder 32+ byte `JWT_SECRET`. In `APP_ENV=production`, development `@example.test` seed accounts are blocked from logging in.
-
-### Local development seed accounts
-
-All local seed accounts in `database/seed.sql` use the development password `password` (replace or remove before any shared deployment):
-
-- **Admin**: `avery.admin@example.test`, `jordan.admin@example.test`
-- **Mentor**: `morgan.mentor@example.test`, `riley.mentor@example.test`
-- **Student**: `casey.student@example.test`, `taylor.student@example.test`, `quinn.student@example.test`
+Services start in order (`mysql` healthy -> `backend` healthy -> `frontend` on `http://localhost:3000`), with persistent volumes `mysql_data` and `proof_uploads`.
 
 ---
 
-## 11. API Documentation
+## 16. API Endpoint Reference
 
-See [docs/api-demos.md](docs/api-demos.md) for three executable PowerShell/HTTP demonstrations (Happy Path, IDOR Protection, and Illegal Transition / Double Submission).
+See [docs/api-demos.md](docs/api-demos.md) for full curl examples.
 
-### Mandatory IECC API Routes
-
-| Method & Path | Access | Description |
+| Method & Endpoint | Access | Purpose |
 | --- | --- | --- |
-| `POST /api/certs` | Admin | Create certification |
-| `GET /api/certs` | Student (open+active) / Admin (all) | List certifications (`enrollment_open = 1, status = 1` for students; all for admins) |
-| `PUT /api/certs/:id` | Admin | Update certification fields / open or close enrollment |
-| `DELETE /api/certs/:id` | Admin | Soft-delete certification (`status = 0`) |
-| `POST /api/certs/:id/enroll` | Student or Admin | Student self-enroll (ID from JWT) or Admin assign (`{"user_id": <id>}`) |
-| `GET /api/certs/enrollments/mine` | Student | List student's active enrollments |
-| `GET /api/certs/enrollments/:id` | Owner / Assigned Mentor / Admin | Get enrollment details |
-| `PUT /api/certs/enrollments/:id/progress` | Student (owner) | Log non-decreasing progress (`> 0%` on first update) |
-| `POST /api/certs/enrollments/:id/submit` | Student (owner, at 100%) | Submit proof (`proof_url` or `proof_reference`) |
-| `GET /api/certs/enrollments/pending` | Mentor (assigned) / Admin | List pending verifications |
-| `POST /api/certs/enrollments/:id/verify` | Mentor (assigned) / Admin | Approve (`action: "verify"`) or reject (`action: "reject"`, mandatory `remark`) |
-| `GET /api/certs/enrollments/:id/logs` | Owner / Assigned Mentor / Admin | Chronological progress history |
-
-### Preserved & Management Routes
-
-| Method & Path | Access | Description |
-| --- | --- | --- |
-| `GET /api/health` | Public | Server & MySQL connectivity check |
-| `POST /api/auth/register` | Public (rate-limited) | Register a student account |
-| `POST /api/auth/login` | Public (rate-limited) | Authenticate and receive HS256 JWT |
-| `GET /api/auth/me` | Authenticated | Get current user profile |
-| `PATCH /api/auth/me` | Authenticated | Update current user's display name |
-| `POST /api/auth/change-password` | Authenticated | Verify current password and set a new password |
-| `GET /api/certifications` | Public/Student (`open+active`) / Admin | List & filter certifications |
-| `GET /api/certifications/:id` | Public / Admin (`inactive`) | Get certification details |
+| `GET /api/health` | Public | API & MySQL health check |
+| `POST /api/auth/register` | Public (rate-limited) | Register student account |
+| `POST /api/auth/login` | Public (rate-limited) | Authenticate & issue HS256 JWT |
+| `GET /api/auth/me` | Authenticated | Current user profile |
+| `PATCH /api/auth/me` | Authenticated | Update display name |
+| `POST /api/auth/change-password` | Authenticated | Update password |
+| `GET /api/certifications` | Public / Student (active+open) / Admin | List & filter certifications |
+| `GET /api/certifications/:id` | Public / Admin (`inactive`) | Certification details |
 | `POST /api/certifications` | Admin | Create certification |
-| `PUT /api/certifications/:id` | Admin | Update certification fields |
-| `PATCH /api/certifications/:id/status` | Admin | Activate (`1`) or deactivate (`0`) certification |
-| `DELETE /api/certifications/:id` | Admin | Soft-deactivate certification |
-| `GET /api/student/dashboard` | Student | Student KPI counts & recent activity |
-| `POST /api/enrollments` | Student | Enroll in active open certification |
+| `PUT /api/certifications/:id` | Admin | Update certification / toggle `enrollment_open` |
+| `PATCH /api/certifications/:id/status` | Admin | Set active (`1`) / inactive (`0`) |
+| `DELETE /api/certifications/:id` | Admin | Soft delete (`status = 0`) |
+| `POST /api/certifications/:id/enroll` | Student (self) / Admin (`user_id`) | Enroll or assign student (`0%`, `enrolled`) |
 | `GET /api/enrollments/me` | Student | List active enrollments |
-| `GET /api/enrollments/history` | Student | List student's non-deleted enrollments |
-| `GET /api/enrollments/:id` | Student (owner) / Mentor (assigned) / Admin | Get enrollment details |
-| `POST /api/enrollments/:id/progress` | Student (owner) | Log non-decreasing progress update |
-| `GET /api/enrollments/:id/progress` | Student (owner) / Mentor (assigned) / Admin | Read chronological progress history |
-| `POST /api/enrollments/:id/proof` | Student (owner, at 100%) | Submit `proof_url` or `proof_reference` |
-| `GET /api/enrollments/:id/verifications` | Student (owner) / Mentor (assigned) / Admin | List verification submissions & rejection reasons |
-| `GET /api/verifications/pending` | Mentor (assigned) / Admin | List pending proof reviews |
-| `GET /api/verifications/history` | Mentor (assigned) / Admin | List approved/rejected verification history |
-| `GET /api/verifications/:id` | Student (owner) / Mentor (assigned) / Admin | Read single verification submission |
-| `POST /api/verifications/:id/approve` | Mentor (assigned) / Admin | Approve proof and verify enrollment |
-| `POST /api/verifications/:id/reject` | Mentor (assigned) / Admin | Reject proof with mandatory `reason` |
-| `GET /api/mentor/dashboard` | Mentor | Mentor KPIs, recent progress, students needing attention |
-| `GET /api/mentor/students` | Mentor | List assigned active students |
-| `GET /api/mentor/students/:id` | Mentor (assigned) | Get student enrollments, activity, and proof history |
-| `GET /api/admin/dashboard` | Admin | Platform-wide KPIs & recent activity |
-| `GET /api/admin/enrollments` | Admin | List active enrollments with student & certification details |
-| `PUT /api/admin/enrollments/:id/progress` | Admin | Audited progress override (requires `reason`, blocks `verified`/`submitted`) |
-| `GET /api/admin/users` | Admin | Search & filter users by role |
-| `GET /api/admin/users/:id` | Admin | Get user details |
-| `PATCH /api/admin/users/:id/status` | Admin | Activate (`1`) or deactivate (`0`) account |
-| `PATCH /api/admin/users/:id/role` | Admin | Update user role (`student`, `mentor`, `admin`) |
-| `POST /api/admin/mentor-assignments` | Admin | Assign or reassign a mentor to a student |
-| `GET /api/admin/mentor-assignments` | Admin | List active & ended mentor assignments |
-| `DELETE /api/admin/mentor-assignments/:id` | Admin | End active mentor assignment |
+| `GET /api/enrollments/history` | Student | List enrollment history |
+| `GET /api/enrollments/:id` | Owner / Assigned Mentor / Admin | Enrollment details |
+| `PUT /api/enrollments/:id/progress` | Student Owner | Monotonic progress update + log append |
+| `GET /api/enrollments/:id/logs` | Owner / Assigned Mentor / Admin | Chronological progress history |
+| `POST /api/enrollments/:id/proof` & `/submit` | Student Owner (at `100%`) | Upload PDF/JPG/PNG or submit proof URL/ref (`submitted`) |
+| `GET /api/enrollments/:id/verifications` | Owner / Assigned Mentor / Admin | Verification attempts for enrollment |
+| `GET /api/verifications/pending` | Mapped Mentor / Admin | Pending verification queue |
+| `GET /api/verifications/history` | Mapped Mentor / Admin | Audited decision history |
+| `GET /api/verifications/:id` | Owner / Assigned Mentor / Admin | Single verification record |
+| `GET /api/verifications/:id/proof` | Owner / Assigned Mentor / Admin | Secure preview/download of uploaded proof file |
+| `POST /api/verifications/:id/approve` | Assigned Mentor / Admin | Approve proof -> `verified` |
+| `POST /api/verifications/:id/reject` | Assigned Mentor / Admin | Reject proof with mandatory `reason` -> `rejected` |
+| `PUT /api/admin/enrollments/:id/progress` | Admin | Audited progress override with mandatory `reason` |
+| `GET /api/admin/enrollments`, `/users`, `/dashboard`, `/mentor-assignments` | Admin | Platform administration endpoints |
+| `GET /api/mentor/dashboard`, `/students`, `/students/:id` | Mentor | Mentor workspace endpoints |
+
+*(Compatibility aliases under `/api/certs/...` are also mounted.)*
 
 ---
 
-## 12. Authentication Workflow
+## 17. Role Permissions
 
-1. User submits credentials to `POST /api/auth/login`.
-2. Backend validates email, enforces password length bounds, verifies `status == 1`, checks bcrypt hash, and signs a 24-hour HS256 JWT containing `sub` (user ID) and `role`.
-3. Frontend stores the JWT token in `localStorage` (never passwords) and attaches `Authorization: Bearer <token>` via `frontend/src/services/api.js`.
-4. On every protected API call, `middleware.Authenticate` verifies the signature/expiration AND reloads the user from MySQL to enforce immediate revocation on account deactivation (`status != 1`) or role changes.
-5. On app load or any `401` response, `AuthContext` clears the stored token and redirects to `/login`.
-
----
-
-## 13. Role-Based Access
-
-| Capability | Student | Mentor | Admin |
+| Capability | Admin | Mentor / Faculty | Student |
 | --- | --- | --- | --- |
-| Browse open catalogue & self-enroll | Yes | No | Catalogue + Assign |
-| Update own progress & submit proof | Yes | No | Override (with reason) |
-| View assigned students & approve/reject proofs | No | Assigned only | All proofs |
-| Create/edit/soft-delete certifications | No | No | Yes |
-| Manage users, roles, & mentor assignments | No | No | Yes |
-
-Frontend `ProtectedRoute` guards prevent unauthorized navigation, while Go middleware (`RequireRoles`) and service/repository ownership checks remain the authoritative security boundary.
+| Certification catalog CRUD & open/close | Yes | No | Read active+open |
+| Self-enroll in open certification | No | No | Yes |
+| Assign student to active certification | Yes | No | No |
+| Update own progress & upload proof | No | No | Yes (owner only) |
+| View progress logs & download proof | All | Assigned students only | Own only |
+| Approve / reject submitted proof | All | Assigned students only | No |
+| Manage users & mentor assignments | Yes | No | No |
 
 ---
 
-## 14. Testing Instructions
+## 18. Workflow Explanation
 
-### Backend unit & handler tests
+1. **Enrolled (`0%`)**: Created by student self-enrollment or admin assignment.
+2. **In Progress (`1%–100%`)**: First progress update `> 0%` transitions `enrolled` -> `in_progress`. Progress cannot decrease, and every update appends an immutable `certification_progress_logs` row inside a MySQL transaction.
+3. **Submitted**: At `100%`, the student uploads a valid PDF/JPG/PNG certificate (or URL/reference). Status transitions `in_progress` -> `submitted`; double submission returns `409`.
+4. **Verified**: An assigned mentor or admin approves the submission -> `verified` (terminal, read-only).
+5. **Rejected -> Resubmitted**: An assigned mentor or admin rejects with a mandatory remark -> `rejected`. The student corrects proof/progress and resubmits -> `submitted`.
 
+---
+
+## 19. Demo Accounts (Development Only)
+
+All local development accounts in `database/seed.sql` use the password **`password`**. **Change or remove these accounts before any production or shared deployment** (`APP_ENV=production` automatically blocks `@example.test` logins).
+
+| Role | Email | Password | Notes |
+| --- | --- | --- | --- |
+| **Admin** | `avery.admin@example.test` | `password` | Primary admin |
+| **Admin** | `jordan.admin@example.test` | `password` | Secondary admin |
+| **Mentor** | `morgan.mentor@example.test` | `password` | Mapped to Casey & Taylor |
+| **Mentor** | `riley.mentor@example.test` | `password` | Mapped to Quinn |
+| **Student** | `casey.student@example.test` | `password` | Has `in_progress` & `submitted` enrollments |
+| **Student** | `taylor.student@example.test` | `password` | Has `verified` & `in_progress` enrollments |
+| **Student** | `quinn.student@example.test` | `password` | Has `enrolled` & `rejected` enrollments |
+
+---
+
+## 20. Test Commands
+
+### Backend Unit, Security, Workflow & Upload Tests
 ```powershell
 Set-Location backend
+gofmt -l .
 go vet ./...
 go test -count=1 ./...
 ```
 
-### Backend MySQL integration tests
-
-Requires a running MySQL 8.0+ database configured in `backend/.env` with `database/schema.sql` applied:
-
+### Backend MySQL Integration & E2E Suite
+Requires `backend/.env` pointing to a running MySQL 8.0+ database initialized with `schema.sql` and `seed.sql`:
 ```powershell
 Set-Location backend
 $env:MYSQL_INTEGRATION = "1"
-go test ./internal/repositories ./internal/routes -run 'TestMySQL' -v -count=1
+go test -p 1 -v -count=1 ./internal/repositories ./internal/routes -run 'TestMySQL'
 ```
 
-### Frontend unit, component & build checks
-
+### Frontend Tests & Production Build
 ```powershell
 Set-Location frontend
+npm ci
 npm test
 npm run build
 ```
 
 ---
 
-## 15. Production Build
+## 21. Troubleshooting
 
-### Backend optimized binary
-
-```powershell
-Set-Location backend
-$env:CGO_ENABLED = "0"
-go build -trimpath -ldflags="-s -w" -o bin/oct-server ./cmd/server
-```
-
-### Frontend static bundle
-
-```powershell
-Set-Location frontend
-$env:VITE_API_BASE_URL = "https://your-api-domain.example.com/api"
-npm run build
-# Output written to frontend/dist/
-```
+- **`JWT_SECRET must not use a placeholder value`**: Replace `replace_with_at_least_32_random_bytes` in `backend/.env` with a unique 32+ character secret.
+- **`CORS_ALLOWED_ORIGINS must configure at least one explicit origin in production`**: Set `CORS_ALLOWED_ORIGINS=http://localhost:3000` (or your domain) when `APP_ENV=production`.
+- **Uploads fail with permission denied in Docker**: Ensure `proof_uploads` volume is writable by container user `appuser` (handled in `backend/Dockerfile`).
+- **401 after deactivating a user**: Expected behavior — `Authenticate` checks MySQL `status = 1` on every request so deactivated accounts lose access immediately.
 
 ---
 
-## 16. Deployment Instructions
+## 22. Security Notes
 
-### Recommended Hosting Comparison (Student Portfolio Cost Analysis)
-
-| Component | Recommended Provider | Free Tier | Paid Starting Cost | Notes |
-| --- | --- | --- | --- | --- |
-| **Frontend SPA** | **Vercel** or **Cloudflare Pages** | Free (Hobby / Unlimited bandwidth on CF Pages) | \$0 for portfolio | Automatic HTTPS, global CDN, SPA rewrite via `vercel.json` / `_redirects` |
-| **Go Backend** | **Render** (Web Service) or **Fly.io** | Free tier on Render (spins down on idle) | ~\$5–\$7/mo for always-on | Uses `backend/Dockerfile`, reads `PORT` automatically, HTTPS included |
-| **MySQL 8.0 DB** | **Aiven for MySQL** or **TiDB Cloud** / **Railway MySQL** | Aiven Free MySQL tier / TiDB Serverless free tier | ~\$5–\$15/mo paid | TLS supported via `DB_TLS=true` |
-
-### Option A: Docker Compose (Self-hosted / VPS)
-
-```bash
-cp .env.production.example .env
-# Populate DB_PASSWORD, MYSQL_ROOT_PASSWORD, JWT_SECRET, CORS_ALLOWED_ORIGINS, VITE_API_BASE_URL
-docker compose up -d --build
-```
-
-### Option B: Managed Cloud Deployment (Vercel + Render + Aiven/TiDB)
-
-1. **Database**: Provision MySQL 8.0, execute `database/schema.sql`, create a least-privilege user (`database/production_user.sql`), and note host/port/TLS settings.
-2. **Backend (Render/Fly.io)**: Deploy from `backend/` using `backend/Dockerfile`. Set `APP_ENV=production`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_TLS=true`, `JWT_SECRET` (32+ random bytes), and `CORS_ALLOWED_ORIGINS=https://<your-frontend-domain>`. Verify `GET https://<backend>/api/health`.
-3. **Frontend (Vercel/Cloudflare Pages)**: Root directory `frontend/`, build command `npm run build`, output directory `dist`, environment variable `VITE_API_BASE_URL=https://<backend>/api`. `frontend/vercel.json` and `frontend/public/_redirects` handle client-side SPA routing on refresh.
-
----
-
-## 17. Known Limitations
-
-- Proof submission supports verification URLs (`http://` / `https://`) and certificate reference IDs rather than binary file uploads to object storage.
-- Authentication rate limiting is in-memory per backend instance (sufficient for single-instance portfolio deployments; multi-replica production clusters should back rate limiting with Redis).
-- Refresh tokens and token blacklisting are not implemented; JWTs expire after 24 hours, while account deactivation or role change takes effect immediately via per-request database lookup.
-
----
-
-## 18. Future Improvements
-
-- Add S3 / R2 presigned certificate PDF/image uploads with MIME/size validation.
-- Add email verification and password-reset flows via transactional email.
-- Add CSV/PDF reporting exports for mentors and administrators.
-- Add automated CI/CD (GitHub Actions) running `go test`, `vitest`, and container builds on pull requests.
+- Passwords are never returned in API responses and are hashed with `bcrypt.DefaultCost`.
+- Server-controlled fields (`user_id`, `student_id`, `verified_by`, `enrollment_status`) are never trusted from client request bodies for ownership or state transitions.
+- Uploaded proof files are validated by extension, size, and binary magic bytes (`%PDF-`, JPEG, PNG), stored under random hex filenames in a non-public directory, and served only after ownership/mentor-mapping authorization with `X-Content-Type-Options: nosniff`.
+- All MySQL queries use parameterized placeholders (`?`).
+- Authentication endpoints are IP-rate-limited (`20/min`).

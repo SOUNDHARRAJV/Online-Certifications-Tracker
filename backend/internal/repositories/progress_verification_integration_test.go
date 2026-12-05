@@ -133,7 +133,7 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 		pendingCompletion.CompletionStatus == "completed" {
 		t.Fatalf("100%% progress should remain in_progress until proof and review: enrollment=%+v error=%v", pendingCompletion, err)
 	}
-	proof, err := repository.SubmitProof(ctx, first.ID, studentID, "https://cert.example/"+suffix, "")
+	proof, err := repository.SubmitProof(ctx, first.ID, studentID, "https://cert.example/"+suffix, "", "")
 	if err != nil {
 		t.Fatalf("submit integration proof: %v", err)
 	}
@@ -167,7 +167,7 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 	if _, err := repository.UpdateProgress(ctx, second.ID, studentID, 100, "Final", []string{"Final"}, ""); err != nil {
 		t.Fatalf("complete second integration enrollment: %v", err)
 	}
-	rejectedProof, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-"+suffix)
+	rejectedProof, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-"+suffix, "")
 	if err != nil {
 		t.Fatalf("submit reference proof: %v", err)
 	}
@@ -179,7 +179,7 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 		rejected.ReviewerID == nil || *rejected.ReviewerID != mentorID || rejected.DecidedAt == nil {
 		t.Fatalf("rejection audit record = %+v, error = %v", rejected, err)
 	}
-	if _, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-RESUBMIT-"+suffix); err != nil {
+	if _, err := repository.SubmitProof(ctx, second.ID, studentID, "", "REF-RESUBMIT-"+suffix, ""); err != nil {
 		t.Fatalf("resubmit proof after rejection: %v", err)
 	}
 	var auditEntries int

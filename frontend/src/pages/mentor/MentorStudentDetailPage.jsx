@@ -17,6 +17,7 @@ import { ConfirmDialog, Modal } from '../../components/ui/Modal';
 import { Alert, EmptyState, ProgressBar } from '../../components/ui/Feedback';
 import { Spinner } from '../../components/ui/Spinner';
 import { TextareaField } from '../../components/ui/FormFields';
+import { ProofActions } from '../../components/ProofActions';
 
 export function MentorStudentDetailPage() {
   const { id } = useParams();
@@ -264,6 +265,7 @@ export function MentorStudentDetailPage() {
                           <span className="font-mono">{ver.proof_reference}</span>
                         </p>
                       )}
+                      <ProofActions verification={ver} />
                       {ver.rejection_reason && (
                         <p className="mt-2 text-rose-700">
                           <span className="font-semibold">Rejection reason: </span>

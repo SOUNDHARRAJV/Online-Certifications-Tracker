@@ -35,6 +35,10 @@ services:
       DB_CONNECT_TIMEOUT: 5s
       JWT_SECRET: ${JWT_SECRET:?set a 32+ byte JWT_SECRET}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      PROOF_UPLOAD_DIR: /var/lib/oct/proofs
+      PROOF_MAX_BYTES: ${PROOF_MAX_BYTES:-5242880}
+    volumes:
+      - proof_uploads:/var/lib/oct/proofs
     ports:
       - "8080:8080"
 
@@ -53,3 +57,4 @@ services:
 
 volumes:
   mysql_data:
+  proof_uploads:

@@ -165,12 +165,12 @@ func TestStudentDashboardAndVerificationHistoryAuthorization(t *testing.T) {
 			WillReturnRows(sqlmock.NewRows([]string{
 				"id", "enrollment_id", "student_id", "name", "email",
 				"cert_id", "cert_title", "cert_provider",
-				"proof_url", "proof_reference", "submission_status",
+				"proof_url", "proof_reference", "proof_file", "submission_status",
 				"reviewer_id", "reviewer_name", "submitted_at", "decided_at", "rejection_reason",
 			}).AddRow(
 				8, 17, 9, "Casey Student", "casey@example.test",
 				42, "Go Basics", "Acme",
-				"https://cert.example/1", "", "rejected",
+				"https://cert.example/1", "", nil, "rejected",
 				2, "Morgan Mentor", time.Now(), time.Now(), "Name mismatch",
 			))
 

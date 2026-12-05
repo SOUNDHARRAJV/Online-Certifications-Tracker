@@ -52,11 +52,13 @@ jobs:
         working-directory: backend
         run: go vet ./...
 
-      - name: Initialize schema, seed, and test idempotent migration 006
+      - name: Initialize schema, seed, and test idempotent migrations 006-007
         run: |
           mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/schema.sql
           mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/seed.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/seed.sql
           mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/migrations/006_iecc_workflow_alignment.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/migrations/007_proof_file_uploads.sql
 
       - name: Run Go unit and MySQL integration tests
         working-directory: backend

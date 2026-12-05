@@ -16,6 +16,7 @@ RUN apk --no-cache add ca-certificates wget \
 
 WORKDIR /app
 COPY --from=builder /app/server /app/server
+RUN mkdir -p /var/lib/oct/proofs && chown -R appuser:appgroup /var/lib/oct
 
 USER appuser
 EXPOSE 8080

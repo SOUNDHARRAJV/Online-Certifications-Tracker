@@ -33,6 +33,25 @@ func MaxBodyBytes(limit int64) gin.HandlerFunc {
 	}
 }
 
+func MaxBodyBytesForPaths(defaultLimit, uploadLimit int64, uploadSuffixes ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		limit := defaultLimit
+		if c.Request.Method == http.MethodPost {
+			path := c.Request.URL.Path
+			for _, suffix := range uploadSuffixes {
+				if strings.HasSuffix(path, suffix) {
+					limit = uploadLimit
+					break
+				}
+			}
+		}
+		if c.Request.Body != nil && limit > 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+		}
+		c.Next()
+	}
+}
+
 type rateWindow struct {
 	count   int
 	resetAt time.Time

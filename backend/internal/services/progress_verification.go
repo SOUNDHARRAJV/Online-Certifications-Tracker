@@ -20,7 +20,7 @@ type ProgressVerificationStore interface {
 	UpdateProgress(context.Context, uint64, uint64, uint8, string, []string, string) (*models.ProgressRecord, error)
 	AdminOverrideProgress(context.Context, uint64, uint64, uint8, string, []string, string) (*models.ProgressRecord, error)
 	ProgressHistory(context.Context, uint64) ([]models.ProgressRecord, error)
-	SubmitProof(context.Context, uint64, uint64, string, string) (*models.Verification, error)
+	SubmitProof(context.Context, uint64, uint64, string, string, string) (*models.Verification, error)
 	ListPendingVerifications(context.Context, uint64, bool) ([]models.Verification, error)
 	GetVerification(context.Context, uint64) (*models.Verification, error)
 	DecideVerification(context.Context, uint64, uint64, bool, bool, string) error
@@ -112,18 +112,36 @@ func (s *ProgressVerificationService) SubmitProof(
 	ctx context.Context,
 	enrollmentID, actorID uint64,
 	role models.UserRole,
-	proofURL, proofReference string,
+	proofURL, proofReference, proofFile string,
 ) (*models.Verification, error) {
 	proofURL = strings.TrimSpace(proofURL)
 	proofReference = strings.TrimSpace(proofReference)
-	if role != models.RoleStudent || len(proofURL) > 2048 || len(proofReference) > 255 ||
-		(proofURL == "" && proofReference == "") || (proofURL != "" && !isHTTPURL(proofURL)) {
+	proofFile = strings.TrimSpace(proofFile)
+	if role != models.RoleStudent || len(proofURL) > 2048 || len(proofReference) > 255 || len(proofFile) > 512 ||
+		(proofURL == "" && proofReference == "" && proofFile == "") ||
+		(proofURL != "" && !isHTTPURL(proofURL)) ||
+		(proofFile != "" && !safeStoredProofNameRegex.MatchString(proofFile)) {
 		return nil, ErrInvalidProof
 	}
 	if _, err := s.enrollments.GetAuthorized(ctx, enrollmentID, actorID, role); err != nil {
 		return nil, err
 	}
-	return s.store.SubmitProof(ctx, enrollmentID, actorID, proofURL, proofReference)
+	return s.store.SubmitProof(ctx, enrollmentID, actorID, proofURL, proofReference, proofFile)
+}
+
+func (s *ProgressVerificationService) GetProofFile(
+	ctx context.Context,
+	verificationID, actorID uint64,
+	role models.UserRole,
+) (string, error) {
+	verification, err := s.GetVerification(ctx, verificationID, actorID, role)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(verification.ProofFile) == "" {
+		return "", ErrProofFileNotFound
+	}
+	return verification.ProofFile, nil
 }
 
 func (s *ProgressVerificationService) Pending(

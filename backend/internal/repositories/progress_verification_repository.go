@@ -54,19 +54,16 @@ FOR UPDATE`, enrollmentID, studentID).Scan(&previous, &status, &active)
 	if err != nil {
 		return nil, fmt.Errorf("lock enrollment for progress update: %w", err)
 	}
-	if status == "verified" || status == "submitted" {
-		return nil, ErrProgressUpdateConflict
-	}
-	if status == "enrolled" && progress == 0 {
-		return nil, ErrFirstProgressZero
-	}
-	if progress < previous {
-		return nil, ErrProgressDecrease
-	}
-
-	newStatus := "in_progress"
-	if status == "rejected" {
-		newStatus = "rejected"
+	newStatus, err := models.TransitionEnrollment(status, models.ActionProgressUpdate, previous, progress)
+	if err != nil {
+		switch {
+		case errors.Is(err, models.ErrWorkflowFirstProgressZero):
+			return nil, ErrFirstProgressZero
+		case errors.Is(err, models.ErrWorkflowProgressDecrease):
+			return nil, ErrProgressDecrease
+		default:
+			return nil, ErrProgressUpdateConflict
+		}
 	}
 	result, err := tx.ExecContext(ctx, `
 UPDATE certification_enrollments
@@ -231,7 +228,7 @@ ORDER BY pl.created_at ASC, pl.id ASC`, enrollmentID)
 func (r *EnrollmentRepository) SubmitProof(
 	ctx context.Context,
 	enrollmentID, studentID uint64,
-	proofURL, proofReference string,
+	proofURL, proofReference, proofFile string,
 ) (*models.Verification, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -253,17 +250,17 @@ FOR UPDATE`, enrollmentID, studentID).Scan(&progress, &status, &active)
 	if err != nil {
 		return nil, fmt.Errorf("lock enrollment for proof submission: %w", err)
 	}
-	if status == "submitted" {
-		return nil, ErrAlreadySubmitted
-	}
-	if progress != 100 || (status != "in_progress" && status != "rejected") {
+	if _, err := models.TransitionEnrollment(status, models.ActionSubmitProof, progress, progress); err != nil {
+		if errors.Is(err, models.ErrWorkflowAlreadySubmitted) {
+			return nil, ErrAlreadySubmitted
+		}
 		return nil, ErrProofNotReady
 	}
 	result, err := tx.ExecContext(ctx, `
 INSERT INTO certification_verifications
-  (enrollment_id, student_id, proof_url, proof_reference)
-VALUES (?, ?, ?, ?)`,
-		enrollmentID, studentID, nullableDBString(proofURL), nullableDBString(proofReference))
+  (enrollment_id, student_id, proof_url, proof_reference, proof_file)
+VALUES (?, ?, ?, ?, ?)`,
+		enrollmentID, studentID, nullableDBString(proofURL), nullableDBString(proofReference), nullableDBString(proofFile))
 	if err != nil {
 		return nil, fmt.Errorf("create verification submission: %w", err)
 	}
@@ -271,7 +268,10 @@ VALUES (?, ?, ?, ?)`,
 	if err != nil {
 		return nil, fmt.Errorf("get verification ID: %w", err)
 	}
-	proofSummary := proofURL
+	proofSummary := proofFile
+	if proofSummary == "" {
+		proofSummary = proofURL
+	}
 	if proofSummary == "" {
 		proofSummary = proofReference
 	}
@@ -497,10 +497,18 @@ func applyVerificationDecision(
 	approve bool,
 	rejectionReason string,
 ) error {
-	newStatus, enrollmentTarget := "rejected", "rejected"
+	action := models.ActionRejectVerification
+	if approve {
+		action = models.ActionApproveVerification
+	}
+	enrollmentTarget, err := models.TransitionEnrollment(models.EnrollmentStatusSubmitted, action, 100, 100)
+	if err != nil {
+		return ErrVerificationConflict
+	}
+	newStatus := "rejected"
 	var reason any = strings.TrimSpace(rejectionReason)
 	if approve {
-		newStatus, enrollmentTarget, reason = "approved", "verified", nil
+		newStatus, reason = "approved", nil
 	}
 	result, err := tx.ExecContext(ctx, `
 UPDATE certification_verifications
@@ -548,7 +556,7 @@ WHERE id = ? AND enrollment_status = 'submitted' AND status = 1`,
 
 const verificationSelect = `
 SELECT v.id, v.enrollment_id, v.student_id, u.name, v.proof_url, v.proof_reference,
-       v.submission_status, v.reviewer_id, v.submitted_at, v.decided_at, v.rejection_reason
+       v.proof_file, v.submission_status, v.reviewer_id, v.submitted_at, v.decided_at, v.rejection_reason
 FROM certification_verifications v
 JOIN certification_enrollments e ON e.id = v.enrollment_id
 JOIN users u ON u.id = v.student_id`
@@ -597,7 +605,7 @@ type verificationScanner interface {
 
 func scanVerification(scanner verificationScanner) (*models.Verification, error) {
 	verification := &models.Verification{}
-	var proofURL, proofReference, rejectionReason sql.NullString
+	var proofURL, proofReference, proofFile, rejectionReason sql.NullString
 	var reviewerID sql.NullInt64
 	var decidedAt sql.NullTime
 	err := scanner.Scan(
@@ -607,6 +615,7 @@ func scanVerification(scanner verificationScanner) (*models.Verification, error)
 		&verification.StudentName,
 		&proofURL,
 		&proofReference,
+		&proofFile,
 		&verification.Status,
 		&reviewerID,
 		&verification.SubmittedAt,
@@ -618,6 +627,10 @@ func scanVerification(scanner verificationScanner) (*models.Verification, error)
 	}
 	verification.ProofURL = proofURL.String
 	verification.ProofReference = proofReference.String
+	verification.ProofFile = proofFile.String
+	if verification.ProofFile != "" {
+		verification.ProofFileURL = fmt.Sprintf("/api/verifications/%d/proof", verification.ID)
+	}
 	verification.RejectionReason = rejectionReason.String
 	if reviewerID.Valid {
 		id := uint64(reviewerID.Int64)
@@ -639,7 +652,7 @@ func nullableDBString(value string) any {
 const verificationHistorySelect = `
 SELECT v.id, v.enrollment_id, v.student_id, u.name, u.email,
        c.id, c.title, c.provider,
-       v.proof_url, v.proof_reference, v.submission_status,
+       v.proof_url, v.proof_reference, v.proof_file, v.submission_status,
        v.reviewer_id, reviewer.name, v.submitted_at, v.decided_at, v.rejection_reason
 FROM certification_verifications v
 JOIN users u ON u.id = v.student_id
@@ -651,19 +664,23 @@ func scanVerificationHistoryItems(rows *sql.Rows) ([]models.VerificationHistoryI
 	items := make([]models.VerificationHistoryItem, 0)
 	for rows.Next() {
 		var item models.VerificationHistoryItem
-		var proofURL, proofReference, reviewerName, rejectionReason sql.NullString
+		var proofURL, proofReference, proofFile, reviewerName, rejectionReason sql.NullString
 		var reviewerID sql.NullInt64
 		var decidedAt sql.NullTime
 		if err := rows.Scan(
 			&item.ID, &item.EnrollmentID, &item.StudentID, &item.StudentName, &item.StudentEmail,
 			&item.CertificationID, &item.CertificationTitle, &item.CertificationProvider,
-			&proofURL, &proofReference, &item.Status,
+			&proofURL, &proofReference, &proofFile, &item.Status,
 			&reviewerID, &reviewerName, &item.SubmittedAt, &decidedAt, &rejectionReason,
 		); err != nil {
 			return nil, fmt.Errorf("scan verification history item: %w", err)
 		}
 		item.ProofURL = proofURL.String
 		item.ProofReference = proofReference.String
+		item.ProofFile = proofFile.String
+		if item.ProofFile != "" {
+			item.ProofFileURL = fmt.Sprintf("/api/verifications/%d/proof", item.ID)
+		}
 		item.ReviewerName = reviewerName.String
 		item.RejectionReason = rejectionReason.String
 		if reviewerID.Valid {

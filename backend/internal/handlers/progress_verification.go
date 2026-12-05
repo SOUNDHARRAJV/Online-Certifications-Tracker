@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,11 +17,16 @@ import (
 )
 
 type ProgressVerificationHandler struct {
-	service *services.ProgressVerificationService
+	service      *services.ProgressVerificationService
+	proofStorage *services.ProofStorage
 }
 
-func NewProgressVerificationHandler(service *services.ProgressVerificationService) *ProgressVerificationHandler {
-	return &ProgressVerificationHandler{service: service}
+func NewProgressVerificationHandler(service *services.ProgressVerificationService, proofStorage ...*services.ProofStorage) *ProgressVerificationHandler {
+	var storage *services.ProofStorage
+	if len(proofStorage) > 0 {
+		storage = proofStorage[0]
+	}
+	return &ProgressVerificationHandler{service: service, proofStorage: storage}
 }
 
 type progressUpdateRequest struct {
@@ -144,29 +151,82 @@ func (h *ProgressVerificationHandler) SubmitProof(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var request proofSubmissionRequest
-	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid proof submission"})
-		return
-	}
-	proofURL := strings.TrimSpace(request.ProofURL)
-	proofRef := strings.TrimSpace(request.ProofReference)
-	if proofURL == "" && proofRef == "" {
-		proofFile := strings.TrimSpace(request.ProofFile)
-		if strings.HasPrefix(proofFile, "http://") || strings.HasPrefix(proofFile, "https://") {
-			proofURL = proofFile
-		} else if proofFile != "" {
-			proofRef = proofFile
+	var proofURL, proofRef, savedProofFile string
+	contentType := strings.ToLower(c.ContentType())
+	if strings.HasPrefix(contentType, "multipart/form-data") {
+		storage, err := h.ensureProofStorage()
+		if err != nil {
+			log.Printf("initialize proof storage failed: %v", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+			return
+		}
+		if err := c.Request.ParseMultipartForm(storage.MaxBytes()); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"message": "Proof file exceeds maximum allowed size"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid multipart proof upload"})
+			return
+		}
+		proofURL = strings.TrimSpace(c.PostForm("proof_url"))
+		proofRef = strings.TrimSpace(c.PostForm("proof_reference"))
+		var fileHeader *multipart.FileHeader
+		if fh, err := c.FormFile("file"); err == nil {
+			fileHeader = fh
+		} else if fh, err := c.FormFile("proof_file"); err == nil {
+			fileHeader = fh
+		}
+		if fileHeader != nil {
+			storedName, err := storage.ValidateAndSave(enrollmentID, fileHeader)
+			if err != nil {
+				switch {
+				case errors.Is(err, services.ErrProofFileTooLarge):
+					c.JSON(http.StatusRequestEntityTooLarge, gin.H{"message": "Proof file exceeds maximum allowed size"})
+				case errors.Is(err, services.ErrProofFileEmpty), errors.Is(err, services.ErrProofFileInvalidType):
+					c.JSON(http.StatusBadRequest, gin.H{"message": err.Error()})
+				default:
+					log.Printf("save proof file failed: %v", err)
+					c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+				}
+				return
+			}
+			savedProofFile = storedName
+		}
+	} else {
+		var request proofSubmissionRequest
+		if err := c.ShouldBindJSON(&request); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"message": "Request body exceeds maximum allowed size"})
+				return
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid proof submission"})
+			return
+		}
+		proofURL = strings.TrimSpace(request.ProofURL)
+		proofRef = strings.TrimSpace(request.ProofReference)
+		if proofURL == "" && proofRef == "" {
+			proofFile := strings.TrimSpace(request.ProofFile)
+			if strings.HasPrefix(proofFile, "http://") || strings.HasPrefix(proofFile, "https://") {
+				proofURL = proofFile
+			} else if proofFile != "" {
+				proofRef = proofFile
+			}
 		}
 	}
+
 	identity, _ := middleware.CurrentIdentity(c)
 	verification, err := h.service.SubmitProof(
 		c.Request.Context(), enrollmentID, identity.UserID, identity.Role,
-		proofURL, proofRef,
+		proofURL, proofRef, savedProofFile,
 	)
+	if err != nil && savedProofFile != "" && h.proofStorage != nil {
+		h.proofStorage.Delete(savedProofFile)
+	}
 	switch {
 	case errors.Is(err, services.ErrInvalidProof):
-		c.JSON(http.StatusBadRequest, gin.H{"message": "Provide a valid proof_url or proof_reference"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Provide a valid PDF/JPG/PNG certificate file, proof_url, or proof_reference"})
 	case errors.Is(err, repositories.ErrEnrollmentNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
 	case errors.Is(err, services.ErrEnrollmentForbidden):
@@ -181,6 +241,60 @@ func (h *ProgressVerificationHandler) SubmitProof(c *gin.Context) {
 	default:
 		c.JSON(http.StatusCreated, gin.H{"verification": verification})
 	}
+}
+
+func (h *ProgressVerificationHandler) DownloadProof(c *gin.Context) {
+	id, ok := verificationID(c)
+	if !ok {
+		return
+	}
+	storage, err := h.ensureProofStorage()
+	if err != nil {
+		log.Printf("initialize proof storage failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	identity, _ := middleware.CurrentIdentity(c)
+	storedName, err := h.service.GetProofFile(c.Request.Context(), id, identity.UserID, identity.Role)
+	switch {
+	case errors.Is(err, repositories.ErrVerificationNotFound), errors.Is(err, services.ErrProofFileNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Proof file not found"})
+		return
+	case errors.Is(err, services.ErrEnrollmentForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+		return
+	case err != nil:
+		log.Printf("authorize proof file failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+
+	absPath, contentType, downloadName, err := storage.Open(storedName)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"message": "Proof file not found"})
+		return
+	}
+	disposition := "inline"
+	if c.Query("download") == "1" {
+		disposition = "attachment"
+	}
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("Content-Type", contentType)
+	c.Header("Content-Disposition", fmt.Sprintf(`%s; filename="%s"`, disposition, downloadName))
+	c.File(absPath)
+}
+
+func (h *ProgressVerificationHandler) ensureProofStorage() (*services.ProofStorage, error) {
+	if h.proofStorage != nil {
+		return h.proofStorage, nil
+	}
+	storage, err := services.NewProofStorage("data/proofs", 0)
+	if err != nil {
+		return nil, err
+	}
+	h.proofStorage = storage
+	return h.proofStorage, nil
 }
 
 func (h *ProgressVerificationHandler) Pending(c *gin.Context) {

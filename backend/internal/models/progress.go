@@ -22,6 +22,8 @@ type Verification struct {
 	StudentName     string     `json:"student_name,omitempty"`
 	ProofURL        string     `json:"proof_url,omitempty"`
 	ProofReference  string     `json:"proof_reference,omitempty"`
+	ProofFile       string     `json:"proof_file,omitempty"`
+	ProofFileURL    string     `json:"proof_file_url,omitempty"`
 	Status          string     `json:"status"`
 	ReviewerID      *uint64    `json:"reviewer_id,omitempty"`
 	SubmittedAt     time.Time  `json:"submitted_at"`
@@ -40,6 +42,8 @@ type VerificationHistoryItem struct {
 	CertificationProvider string     `json:"certification_provider"`
 	ProofURL              string     `json:"proof_url,omitempty"`
 	ProofReference        string     `json:"proof_reference,omitempty"`
+	ProofFile             string     `json:"proof_file,omitempty"`
+	ProofFileURL          string     `json:"proof_file_url,omitempty"`
 	Status                string     `json:"status"`
 	ReviewerID            *uint64    `json:"reviewer_id,omitempty"`
 	ReviewerName          string     `json:"reviewer_name,omitempty"`

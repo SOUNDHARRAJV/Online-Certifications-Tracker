@@ -136,6 +136,7 @@ CREATE TABLE IF NOT EXISTS certification_verifications (
   student_id BIGINT UNSIGNED NOT NULL,
   proof_url VARCHAR(2048) NULL,
   proof_reference VARCHAR(255) NULL,
+  proof_file VARCHAR(512) NULL,
   submission_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
   reviewer_id BIGINT UNSIGNED NULL,
   submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -146,7 +147,7 @@ CREATE TABLE IF NOT EXISTS certification_verifications (
   KEY idx_verifications_student (student_id, submitted_at),
   KEY idx_verifications_reviewer (reviewer_id),
   KEY idx_verifications_enrollment (enrollment_id, submitted_at, id),
-  CONSTRAINT chk_verifications_proof CHECK (proof_url IS NOT NULL OR proof_reference IS NOT NULL),
+  CONSTRAINT chk_verifications_proof CHECK (proof_url IS NOT NULL OR proof_reference IS NOT NULL OR proof_file IS NOT NULL),
   CONSTRAINT chk_verifications_rejection_reason CHECK (
     submission_status <> 'rejected' OR rejection_reason IS NOT NULL
   ),

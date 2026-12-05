@@ -130,7 +130,7 @@ func TestMySQLStage11ProfileDashboardAndVerificationHistory(t *testing.T) {
 	if _, err := enrRepo.UpdateProgress(ctx, enrollmentID, student.ID, 100, "Done", []string{"Done"}, "Completed"); err != nil {
 		t.Fatalf("UpdateProgress() err = %v", err)
 	}
-	ver, err := enrRepo.SubmitProof(ctx, enrollmentID, student.ID, "https://cert.example/"+suffix, "")
+	ver, err := enrRepo.SubmitProof(ctx, enrollmentID, student.ID, "https://cert.example/"+suffix, "", "")
 	if err != nil {
 		t.Fatalf("SubmitProof() err = %v", err)
 	}

@@ -148,9 +148,9 @@ FOR UPDATE`)).WithArgs(uint64(17), uint64(2)).
 				AddRow(100, "in_progress", 1))
 		mock.ExpectExec(regexp.QuoteMeta(`
 INSERT INTO certification_verifications
-  (enrollment_id, student_id, proof_url, proof_reference)
-VALUES (?, ?, ?, ?)`)).
-			WithArgs(uint64(17), uint64(2), "https://cert.example/proof", nil).
+  (enrollment_id, student_id, proof_url, proof_reference, proof_file)
+VALUES (?, ?, ?, ?, ?)`)).
+			WithArgs(uint64(17), uint64(2), "https://cert.example/proof", nil, nil).
 			WillReturnResult(sqlmock.NewResult(8, 1))
 		mock.ExpectExec(regexp.QuoteMeta(`
 UPDATE certification_enrollments
@@ -386,7 +386,7 @@ WHERE id = ? AND enrollment_status = 'submitted' AND status = 1`)).
 
 const verificationSelectForTest = `
 SELECT v.id, v.enrollment_id, v.student_id, u.name, v.proof_url, v.proof_reference,
-       v.submission_status, v.reviewer_id, v.submitted_at, v.decided_at, v.rejection_reason
+       v.proof_file, v.submission_status, v.reviewer_id, v.submitted_at, v.decided_at, v.rejection_reason
 FROM certification_verifications v
 JOIN certification_enrollments e ON e.id = v.enrollment_id
 JOIN users u ON u.id = v.student_id`
@@ -394,6 +394,6 @@ JOIN users u ON u.id = v.student_id`
 func verificationRows(id, enrollmentID, studentID uint64, status string, reviewer any, decidedAt any, reason any) *sqlmock.Rows {
 	return sqlmock.NewRows([]string{
 		"id", "enrollment_id", "student_id", "name", "proof_url", "proof_reference",
-		"submission_status", "reviewer_id", "submitted_at", "decided_at", "rejection_reason",
-	}).AddRow(id, enrollmentID, studentID, "Student", "https://cert.example/proof", nil, status, reviewer, time.Now(), decidedAt, reason)
+		"proof_file", "submission_status", "reviewer_id", "submitted_at", "decided_at", "rejection_reason",
+	}).AddRow(id, enrollmentID, studentID, "Student", "https://cert.example/proof", nil, nil, status, reviewer, time.Now(), decidedAt, reason)
 }

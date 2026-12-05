@@ -24,8 +24,17 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	authService.SetProductionMode(cfg.AppEnv == "production")
 	authHandler := handlers.NewAuthHandler(authService)
 
+	uploadLimit := cfg.ProofMaxBytes + (1 << 20)
+	if cfg.ProofMaxBytes <= 0 {
+		uploadLimit = 6 << 20
+	}
+	proofStorage, err := services.NewProofStorage(cfg.ProofUploadDir, cfg.ProofMaxBytes)
+	if err != nil {
+		return fmt.Errorf("initialize proof storage: %w", err)
+	}
+
 	api := router.Group("/api")
-	api.Use(middleware.SecurityHeaders(), middleware.MaxBodyBytes(1<<20))
+	api.Use(middleware.SecurityHeaders(), middleware.MaxBodyBytesForPaths(1<<20, uploadLimit, "/proof", "/submit"))
 	api.GET("/health", handlers.Health(db))
 	authRateLimiter := middleware.NewIPRateLimiter(20, time.Minute)
 	auth := api.Group("/auth")
@@ -52,7 +61,11 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	enrollmentService := services.NewEnrollmentService(enrollmentRepository)
 	enrollmentHandler := handlers.NewEnrollmentHandler(enrollmentService)
 	progressVerificationService := services.NewProgressVerificationService(enrollmentRepository, enrollmentService)
-	progressVerificationHandler := handlers.NewProgressVerificationHandler(progressVerificationService)
+	progressVerificationHandler := handlers.NewProgressVerificationHandler(progressVerificationService, proofStorage)
+
+	certEnroll := api.Group("/certifications")
+	certEnroll.Use(middleware.Authenticate(authService), middleware.RequireRoles(models.RoleStudent, models.RoleAdmin))
+	certEnroll.POST("/:id/enroll", enrollmentHandler.EnrollForCert)
 	enrollments := api.Group("/enrollments")
 	enrollments.Use(middleware.Authenticate(authService))
 	enrollments.POST("", middleware.RequireRoles(models.RoleStudent), enrollmentHandler.Create)
@@ -61,8 +74,11 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	enrollments.GET("/:id", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), enrollmentHandler.GetByID)
 	enrollments.PATCH("/:id/status", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), enrollmentHandler.SetStatus)
 	enrollments.POST("/:id/progress", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.UpdateProgress)
+	enrollments.PUT("/:id/progress", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.UpdateProgress)
 	enrollments.GET("/:id/progress", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.ProgressHistory)
+	enrollments.GET("/:id/logs", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.ProgressHistory)
 	enrollments.POST("/:id/proof", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.SubmitProof)
+	enrollments.POST("/:id/submit", middleware.RequireRoles(models.RoleStudent), progressVerificationHandler.SubmitProof)
 	enrollments.GET("/:id/verifications", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.EnrollmentVerifications)
 
 	student := api.Group("/student")
@@ -74,6 +90,7 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	verifications.GET("/pending", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Pending)
 	verifications.GET("/history", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.History)
 	verifications.GET("/:id", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.GetVerification)
+	verifications.GET("/:id/proof", middleware.RequireRoles(models.RoleStudent, models.RoleMentor, models.RoleAdmin), progressVerificationHandler.DownloadProof)
 	verifications.POST("/:id/approve", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Approve)
 	verifications.POST("/:id/reject", middleware.RequireRoles(models.RoleMentor, models.RoleAdmin), progressVerificationHandler.Reject)
 

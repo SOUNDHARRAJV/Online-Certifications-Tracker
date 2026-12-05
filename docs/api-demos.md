@@ -1,421 +1,239 @@
-# API Demonstrations (IECC Specification)
+# API Demonstrations
 
-These three executable demonstrations run against a freshly initialized and seeded MySQL database (`database/schema.sql` + `database/seed.sql`) with the Go backend listening on `http://localhost:8080`.
+All examples below use the actual implemented routes under `/api` (default `http://localhost:8080/api`) and the seeded accounts in `database/seed.sql` (local development password: `password`).
 
-Seed credentials used below (all local seed accounts use password `password`):
-
-| User ID | Email | Role | Mentor Mapping |
-| --- | --- | --- | --- |
-| `1` | `avery.admin@example.test` | `admin` | — |
-| `3` | `morgan.mentor@example.test` | `mentor` | Assigned to students `5` and `6` |
-| `4` | `riley.mentor@example.test` | `mentor` | Assigned to student `7` |
-| `5` | `casey.student@example.test` | `student` | Mentor `3` |
-| `6` | `taylor.student@example.test` | `student` | Mentor `3` |
-| `7` | `quinn.student@example.test` | `student` | Mentor `4` |
-
-Seeded enrollment IDs on a fresh database:
-
-- Enrollment `1`: Student `5` (Casey), Certification `1`, `35%`, `in_progress`
-- Enrollment `2`: Student `5` (Casey), Certification `3`, `100%`, `submitted`
-- Enrollment `3`: Student `6` (Taylor), Certification `2`, `100%`, `verified`
-- Enrollment `4`: Student `6` (Taylor), Certification `4`, `60%`, `in_progress`
-- Enrollment `5`: Student `7` (Quinn), Certification `5`, `0%`, `enrolled`
-- Enrollment `6`: Student `7` (Quinn), Certification `6`, `100%`, `rejected`
+> **Note:** Both the primary REST paths (`/api/certifications/...`, `/api/enrollments/...`, `/api/verifications/...`) and the compatibility aliases (`/api/certs/...`) are registered and supported.
 
 ---
 
-## Scenario 1: Happy Path (Create → Open → Enroll → Progress → Submit → Verify)
+## 1. Happy Path (End-to-End Curl Sequence)
 
-### 1. Admin login
-
-```powershell
-$adminLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"avery.admin@example.test","password":"password"}'
-$ADMIN_TOKEN = $adminLogin.token
+### 1.1 Admin Login
+```bash
+ADMIN_LOGIN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"avery.admin@example.test","password":"password"}')
+echo "$ADMIN_LOGIN"
+ADMIN_TOKEN=$(echo "$ADMIN_LOGIN" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
 ```
 
-Expected response (`200 OK`):
-
-```json
-{
-  "message": "Login successful",
-  "token": "<ADMIN_JWT>",
-  "user": { "id": 1, "name": "Avery Admin", "email": "avery.admin@example.test", "role": "admin" }
-}
-```
-
-### 2. Admin creates a certification (initially closed)
-
-```powershell
-$createdCert = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs" `
-  -Headers @{ Authorization = "Bearer $ADMIN_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{
-    "title": "Go Cloud Security Specialist",
-    "description": "Hands-on certification covering secure Go services and SQL hardening.",
+### 1.2 Create Certification (Initially Closed)
+```bash
+CERT_RES=$(curl -s -X POST http://localhost:8080/api/certifications \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Go Security Engineering",
+    "description": "Hands-on secure backend engineering with Go and MySQL.",
     "provider": "IECC Academy",
     "category": "Security",
     "difficulty": "intermediate",
-    "duration": 25,
-    "skills": ["Go", "MySQL", "JWT"],
+    "duration": 24,
+    "skills": ["Go", "MySQL", "AppSec"],
+    "url": "https://portal.institute.example.test/go-security",
     "enrollment_open": 0,
     "status": 1
-  }'
+  }')
+echo "$CERT_RES"
+CERT_ID=$(echo "$CERT_RES" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.certification.id)")
 ```
 
-Expected response (`201 Created`, `certification.id = 10` on fresh seed):
-
-```json
-{
-  "certification": {
-    "id": 10,
-    "title": "Go Cloud Security Specialist",
-    "enrollment_open": 0,
-    "status": 1
-  }
-}
+### 1.3 Open Enrollment on Certification
+```bash
+curl -s -X PUT "http://localhost:8080/api/certifications/$CERT_ID" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"enrollment_open": 1}'
 ```
 
-### 3. Admin opens enrollment
-
-```powershell
-Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/10" `
-  -Headers @{ Authorization = "Bearer $ADMIN_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{"enrollment_open": 1}'
+### 1.4 Student Login (`casey.student@example.test`, ID 5)
+```bash
+STUDENT_LOGIN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"casey.student@example.test","password":"password"}')
+STUDENT_TOKEN=$(echo "$STUDENT_LOGIN" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
 ```
 
-Expected response (`200 OK`): `certification.enrollment_open` is now `1`.
-
-### 4. Student login
-
-```powershell
-$studentLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"casey.student@example.test","password":"password"}'
-$STUDENT_TOKEN = $studentLogin.token
+### 1.5 Student Self-Enrollment (`0%`, `enrolled`)
+```bash
+ENROLL_RES=$(curl -s -X POST "http://localhost:8080/api/certifications/$CERT_ID/enroll" \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{}')
+echo "$ENROLL_RES"
+ENROLLMENT_ID=$(echo "$ENROLL_RES" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.enrollment.id)")
 ```
 
-Expected response (`200 OK`): returns JWT for Casey (`id: 5`).
-
-### 5. Student enrolls
-
-```powershell
-$enrollment = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/10/enroll" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{}'
+### 1.6 Update Progress to 20% (`enrolled` -> `in_progress`)
+```bash
+curl -s -X PUT "http://localhost:8080/api/enrollments/$ENROLLMENT_ID/progress" \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"progress_percent":20,"current_module":"Module 1: Auth","completed_modules":["Module 1: Auth"],"note":"Completed JWT basics"}'
 ```
 
-Expected response (`201 Created`, `enrollment.id = 7` on fresh seed):
-
-```json
-{
-  "enrollment": {
-    "id": 7,
-    "student_id": 5,
-    "progress_percent": 0,
-    "status": "enrolled",
-    "completion_status": "pending",
-    "active": true
-  }
-}
+### 1.7 Update Progress to 55%
+```bash
+curl -s -X PUT "http://localhost:8080/api/enrollments/$ENROLLMENT_ID/progress" \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"progress_percent":55,"current_module":"Module 2: SQL Security","completed_modules":["Module 1: Auth","Module 2: SQL Security"],"note":"Finished parameterized queries"}'
 ```
 
-### 6. Student updates progress to 20%
-
-```powershell
-Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{
-    "progress_percent": 20,
-    "current_module": "Module 1: Threat Modeling",
-    "completed_modules": ["Module 1: Threat Modeling"],
-    "note": "Completed threat modeling labs."
-  }'
+### 1.8 Update Progress to 100%
+```bash
+curl -s -X PUT "http://localhost:8080/api/enrollments/$ENROLLMENT_ID/progress" \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"progress_percent":100,"current_module":"Module 3: Final Exam","completed_modules":["Module 1: Auth","Module 2: SQL Security","Module 3: Final Exam"],"note":"Passed final project"}'
 ```
 
-Expected response (`201 Created`): `progress.progress_percent = 20`, `progress.enrollment_status = "in_progress"`.
-
-### 7. Student updates progress to 55%
-
-```powershell
-Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{
-    "progress_percent": 55,
-    "current_module": "Module 2: SQL Injection Defense",
-    "completed_modules": ["Module 1: Threat Modeling", "Module 2: SQL Injection Defense"],
-    "note": "Finished parameterized SQL exercises."
-  }'
+### 1.9 Retrieve Chronological Progress History (3 Entries)
+```bash
+curl -s -X GET "http://localhost:8080/api/enrollments/$ENROLLMENT_ID/logs" \
+  -H "Authorization: Bearer $STUDENT_TOKEN"
 ```
 
-Expected response (`201 Created`): `progress.progress_percent = 55`, `progress.enrollment_status = "in_progress"`.
+### 1.10 Upload Certificate Proof (PDF/JPG/PNG Multipart) & Submit
+```bash
+# Create a minimal valid PDF for testing
+printf '%%PDF-1.4\n1 0 obj\n<<>>\nendobj\n' > /tmp/sample-proof.pdf
 
-### 8. Student updates progress to 100%
-
-```powershell
-Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{
-    "progress_percent": 100,
-    "current_module": "Capstone Assessment",
-    "completed_modules": ["Module 1: Threat Modeling", "Module 2: SQL Injection Defense", "Capstone Assessment"],
-    "note": "Passed final capstone assessment."
-  }'
+SUBMIT_RES=$(curl -s -X POST "http://localhost:8080/api/enrollments/$ENROLLMENT_ID/submit" \
+  -H "Authorization: Bearer $STUDENT_TOKEN" \
+  -F "file=@/tmp/sample-proof.pdf;type=application/pdf" \
+  -F "proof_reference=IECC-2026-001")
+echo "$SUBMIT_RES"
+VERIFICATION_ID=$(echo "$SUBMIT_RES" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.verification.id)")
 ```
 
-Expected response (`201 Created`): `progress.progress_percent = 100`, `progress.enrollment_status = "in_progress"` (remains `in_progress` until proof is submitted).
+*(JSON submissions with `proof_url` and/or `proof_reference` are also accepted on `POST /api/enrollments/:id/proof` and `POST /api/enrollments/:id/submit`.)*
 
-### 9. Student submits proof
-
-```powershell
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/7/submit" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{
-    "proof_url": "https://certificates.example.test/verify/casey-go-sec-2026",
-    "proof_reference": "IECC-GO-2026-007"
-  }'
+### 1.11 Mentor Login (`morgan.mentor@example.test`, assigned to Casey)
+```bash
+MENTOR_LOGIN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"morgan.mentor@example.test","password":"password"}')
+MENTOR_TOKEN=$(echo "$MENTOR_LOGIN" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
 ```
 
-Expected response (`201 Created`): creates pending verification record (`status: "pending"`) and updates enrollment to `submitted`.
+### 1.12 Retrieve Pending Submissions & Download Proof File
+```bash
+curl -s -X GET http://localhost:8080/api/verifications/pending \
+  -H "Authorization: Bearer $MENTOR_TOKEN"
 
-### 10. Mentor login
-
-```powershell
-$mentorLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"morgan.mentor@example.test","password":"password"}'
-$MENTOR_TOKEN = $mentorLogin.token
+curl -i -s -X GET "http://localhost:8080/api/verifications/$VERIFICATION_ID/proof" \
+  -H "Authorization: Bearer $MENTOR_TOKEN" --output /tmp/downloaded-proof.pdf
 ```
 
-Expected response (`200 OK`): returns JWT for Morgan Mentor (`id: 3`, assigned to Casey `id: 5`).
-
-### 11. Mentor views pending verification
-
-```powershell
-Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/pending" `
-  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" }
+### 1.13 Mentor Approves Verification (`submitted` -> `verified`)
+```bash
+curl -s -X POST "http://localhost:8080/api/verifications/$VERIFICATION_ID/approve" \
+  -H "Authorization: Bearer $MENTOR_TOKEN"
 ```
 
-Expected response (`200 OK`): includes pending verification for `enrollment_id: 7` (`student_id: 5`).
-
-### 12. Mentor reviews progress history
-
-```powershell
-Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/7/logs" `
-  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" }
+### 1.14 Student Retrieves Verified Enrollment
+```bash
+curl -s -X GET "http://localhost:8080/api/enrollments/$ENROLLMENT_ID" \
+  -H "Authorization: Bearer $STUDENT_TOKEN"
 ```
-
-Expected response (`200 OK`): chronological array with `20%`, `55%`, and `100%` records.
-
-### 13. Mentor approves
-
-```powershell
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/7/verify" `
-  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" } `
-  -ContentType "application/json" `
-  -Body '{"action":"verify","remark":""}'
-```
-
-Expected response (`200 OK`):
-
-```json
-{
-  "verification": {
-    "enrollment_id": 7,
-    "student_id": 5,
-    "status": "approved",
-    "reviewer_id": 3
-  }
-}
-```
-
-### 14. Student checks the verified enrollment
-
-```powershell
-Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/7" `
-  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" }
-```
-
-Expected response (`200 OK`): `enrollment.status = "verified"`, `enrollment.completion_status = "completed"`.
+Expected status: `"status":"verified"`, `"completion_status":"completed"`, `"progress_percent":100`.
 
 ---
 
-## Scenario 2: IDOR Protection (Cross-Student & Unassigned Mentor)
+## 2. IDOR Blocked (Student B vs Student A — Expected HTTP 403)
 
-Uses seeded accounts:
-- **Student A**: Casey (`id = 5`, `casey.student@example.test`)
-- **Student B**: Taylor (`id = 6`, `taylor.student@example.test`), owner of seeded **Enrollment `4`** (`progress_percent = 60`, `status = "in_progress"`).
+Seeded `casey.student@example.test` (ID 5) owns enrollment `1`. Seeded `taylor.student@example.test` (ID 6) attempts to update Casey's enrollment `1`:
 
-### 1. Student A logs in
+```bash
+TAYLOR_TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"taylor.student@example.test","password":"password"}' | \
+  node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
 
-```powershell
-$studentA = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"casey.student@example.test","password":"password"}'
-$TOKEN_A = $studentA.token
+curl -i -s -X PUT http://localhost:8080/api/enrollments/1/progress \
+  -H "Authorization: Bearer $TAYLOR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"progress_percent":90,"current_module":"Hijack"}'
 ```
 
-### 2. Student A attempts unauthorized read of Student B's enrollment (`id = 4`) and logs
-
-```powershell
-try {
-  Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4" `
-    -Headers @{ Authorization = "Bearer $TOKEN_A" }
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
-try {
-  Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4/logs" `
-    -Headers @{ Authorization = "Bearer $TOKEN_A" }
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
-```
-
-Expected response (`403 Forbidden`):
-
+Expected response (`HTTP/1.1 403 Forbidden`):
 ```json
-{ "message": "Insufficient permissions" }
+{"message":"Insufficient permissions"}
 ```
-
-### 3. Student A attempts unauthorized progress update on Student B's enrollment (`id = 4`)
-
-```powershell
-$idorBody = @'
-{"progress_percent":95,"current_module":"Tampered"}
-'@
-try {
-  Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/4/progress" `
-    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
-    -ContentType "application/json" -Body $idorBody
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
-```
-
-Expected response (`403 Forbidden`):
-
-```json
-{ "message": "Insufficient permissions" }
-```
-
-### 4. Confirm Student B's progress remains unchanged at 60%
-
-```powershell
-$studentB = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"taylor.student@example.test","password":"password"}'
-Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4" `
-  -Headers @{ Authorization = "Bearer $($studentB.token)" }
-```
-
-Expected response (`200 OK`): `enrollment.progress_percent` is still `60`, `status` is still `"in_progress"`.
-
-*(Bonus check: Unassigned mentor `riley.mentor@example.test` (`id = 4`) requesting `GET /api/certs/enrollments/4` or `POST /api/certs/enrollments/2/verify` also receives `403 Forbidden`.)*
 
 ---
 
-## Scenario 3: Illegal Transition & Double Submission / Double Verification
+## 3. Illegal Transitions & Double Submission / Verification (Expected HTTP 409)
 
-Uses seeded **Enrollment `1`** owned by Casey (`id = 5`), which starts at `progress_percent = 35`, `status = "in_progress"`.
+### 3.1 Double Submission (Seeded Enrollment `2` is already `submitted`)
+```bash
+CASEY_TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"casey.student@example.test","password":"password"}' | \
+  node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
 
-### 1. Student attempts to submit before reaching 100%
-
-```powershell
-$earlyBody = @'
-{"proof_url":"https://certificates.example.test/early-submit"}
-'@
-try {
-  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
-    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
-    -ContentType "application/json" -Body $earlyBody
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
+curl -i -s -X POST http://localhost:8080/api/enrollments/2/submit \
+  -H "Authorization: Bearer $CASEY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"proof_url":"https://certificates.example.test/duplicate"}'
 ```
-
-Expected error response (`409 Conflict`):
-
+Expected response (`HTTP/1.1 409 Conflict`):
 ```json
-{ "message": "Enrollment must be at 100% and awaiting proof" }
+{"message":"Completion proof has already been submitted"}
 ```
 
-### 2. Student updates progress to 100% and performs a valid submission
-
-```powershell
-Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/1/progress" `
-  -Headers @{ Authorization = "Bearer $TOKEN_A" } `
-  -ContentType "application/json" `
-  -Body '{"progress_percent":100,"current_module":"Capstone","note":"Completed Google Data Analytics"}'
-
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
-  -Headers @{ Authorization = "Bearer $TOKEN_A" } `
-  -ContentType "application/json" `
-  -Body '{"proof_url":"https://certificates.example.test/casey-gda-2026"}'
+### 3.2 Verification Before Submission (Seeded Enrollment `1` is `in_progress`, 35%)
+```bash
+curl -i -s -X POST http://localhost:8080/api/certs/enrollments/1/verify \
+  -H "Authorization: Bearer $MENTOR_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"verify"}'
 ```
-
-Expected response: `201 Created`, enrollment transitions to `submitted`.
-
-### 3. Student attempts a second submission without an intervening rejection
-
-```powershell
-$dupBody = @'
-{"proof_url":"https://certificates.example.test/casey-gda-duplicate"}
-'@
-try {
-  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
-    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
-    -ContentType "application/json" -Body $dupBody
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
-```
-
-Expected error response (`409 Conflict`):
-
+Expected response (`HTTP/1.1 409 Conflict`):
 ```json
-{ "message": "Completion proof has already been submitted" }
+{"message":"Enrollment is not in submitted state or verification was already decided"}
 ```
 
-### 4. Mentor approves the submitted enrollment
-
-```powershell
-$mentor = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
-  -ContentType "application/json" `
-  -Body '{"email":"morgan.mentor@example.test","password":"password"}'
-
-Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/verify" `
-  -Headers @{ Authorization = "Bearer $($mentor.token)" } `
-  -ContentType "application/json" `
-  -Body '{"action":"verify","remark":""}'
+### 3.3 Double Verification (Seeded Verification `2` is already `approved`)
+```bash
+curl -i -s -X POST http://localhost:8080/api/verifications/2/approve \
+  -H "Authorization: Bearer $MENTOR_TOKEN"
 ```
-
-Expected response (`200 OK`): `verification.status = "approved"`, enrollment transitions to `verified`.
-
-### 5. Mentor attempts a second conflicting decision
-
-```powershell
-$conflictBody = @'
-{"action":"reject","remark":"Attempted conflicting decision"}
-'@
-try {
-  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/verify" `
-    -Headers @{ Authorization = "Bearer $($mentor.token)" } `
-    -ContentType "application/json" -Body $conflictBody
-} catch {
-  $_.Exception.Response.StatusCode.value__
-}
-```
-
-Expected error response (`409 Conflict`):
-
+Expected response (`HTTP/1.1 409 Conflict`):
 ```json
-{ "message": "Enrollment is not in submitted state or verification was already decided" }
+{"message":"Verification has already been decided"}
+```
+
+---
+
+## 4. Mentor Mapping Enforcement (Unrelated Mentor — Expected HTTP 403)
+
+Seeded `riley.mentor@example.test` (ID 4) is assigned only to Quinn Student (ID 7), NOT Casey Student (ID 5). Riley attempts to approve Casey's pending verification `1` (enrollment `2`):
+
+```bash
+RILEY_TOKEN=$(curl -s -X POST http://localhost:8080/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"riley.mentor@example.test","password":"password"}' | \
+  node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.token)")
+
+curl -i -s -X POST http://localhost:8080/api/verifications/1/approve \
+  -H "Authorization: Bearer $RILEY_TOKEN"
+```
+Expected response (`HTTP/1.1 403 Forbidden`):
+```json
+{"message":"Insufficient permissions"}
+```
+
+---
+
+## 5. Invalid IDs & Missing Records
+
+```bash
+# Zero / Non-numeric ID -> 400 Bad Request
+curl -i -s -X GET http://localhost:8080/api/enrollments/0 -H "Authorization: Bearer $CASEY_TOKEN"
+curl -i -s -X GET http://localhost:8080/api/enrollments/abc -H "Authorization: Bearer $CASEY_TOKEN"
+
+# Nonexistent record -> 404 Not Found
+curl -i -s -X GET http://localhost:8080/api/enrollments/999999 -H "Authorization: Bearer $CASEY_TOKEN"
 ```

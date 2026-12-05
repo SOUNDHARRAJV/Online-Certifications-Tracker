@@ -24,6 +24,8 @@ type Config struct {
 	JWTSecret          string
 	DBConnectTimeout   time.Duration
 	CORSAllowedOrigins []string
+	ProofUploadDir     string
+	ProofMaxBytes      int64
 }
 
 func Load() (Config, error) {
@@ -59,6 +61,11 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("DB_CONNECT_TIMEOUT must be a positive duration (for example, 5s)")
 	}
 
+	proofMaxBytes, err := intEnv("PROOF_MAX_BYTES", 5*1024*1024)
+	if err != nil || proofMaxBytes < 1024 || proofMaxBytes > 25*1024*1024 {
+		return Config{}, fmt.Errorf("PROOF_MAX_BYTES must be an integer between 1024 and 26214400")
+	}
+
 	cfg := Config{
 		AppPort:            appPort,
 		AppEnv:             strings.ToLower(stringEnv("APP_ENV", "development")),
@@ -71,6 +78,8 @@ func Load() (Config, error) {
 		JWTSecret:          os.Getenv("JWT_SECRET"),
 		DBConnectTimeout:   timeout,
 		CORSAllowedOrigins: csvEnv("CORS_ALLOWED_ORIGINS"),
+		ProofUploadDir:     stringEnv("PROOF_UPLOAD_DIR", "data/proofs"),
+		ProofMaxBytes:      int64(proofMaxBytes),
 	}
 
 	for _, field := range []struct {

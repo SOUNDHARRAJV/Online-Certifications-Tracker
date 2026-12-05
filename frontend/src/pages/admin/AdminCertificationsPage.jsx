@@ -41,7 +41,7 @@ export function AdminCertificationsPage() {
   const [filters, setFilters] = useState({
     search: '',
     difficulty: '',
-    status: 'all',
+    status: 'active',
     page: 1,
     page_size: 12,
   });
@@ -306,9 +306,8 @@ export function AdminCertificationsPage() {
             value={filters.status}
             onChange={(e) => setFilters((p) => ({ ...p, status: e.target.value, page: 1 }))}
           >
-            <option value="all">All (Active & Inactive)</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
+            <option value="active">Active (Default)</option>
+            <option value="inactive">Deleted / Inactive</option>
           </SelectField>
         </div>
       </Card>

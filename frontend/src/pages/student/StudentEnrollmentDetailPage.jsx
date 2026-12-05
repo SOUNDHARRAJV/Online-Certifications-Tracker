@@ -15,6 +15,11 @@ import { Button } from '../../components/ui/Button';
 import { Alert, EmptyState, ProgressBar } from '../../components/ui/Feedback';
 import { Spinner } from '../../components/ui/Spinner';
 import { InputField, TextareaField } from '../../components/ui/FormFields';
+import { ProofActions } from '../../components/ProofActions';
+
+const MAX_PROOF_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_PROOF_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
+const ALLOWED_PROOF_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png'];
 
 export function StudentEnrollmentDetailPage() {
   const { id } = useParams();
@@ -38,6 +43,7 @@ export function StudentEnrollmentDetailPage() {
   // Proof submission state
   const [proofUrl, setProofUrl] = useState('');
   const [proofReference, setProofReference] = useState('');
+  const [proofFile, setProofFile] = useState(null);
   const [submittingProof, setSubmittingProof] = useState(false);
   const [proofError, setProofError] = useState('');
 
@@ -124,6 +130,30 @@ export function StudentEnrollmentDetailPage() {
     }
   };
 
+  const handleProofFileChange = (event) => {
+    setProofError('');
+    const selected = event.target.files?.[0] || null;
+    if (!selected) {
+      setProofFile(null);
+      return;
+    }
+    const lowerName = selected.name.toLowerCase();
+    const hasValidExt = ALLOWED_PROOF_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+    if (!hasValidExt || (selected.type && !ALLOWED_PROOF_TYPES.has(selected.type))) {
+      setProofFile(null);
+      event.target.value = '';
+      setProofError('Certificate file must be a PDF, JPG, or PNG.');
+      return;
+    }
+    if (selected.size <= 0 || selected.size > MAX_PROOF_FILE_BYTES) {
+      setProofFile(null);
+      event.target.value = '';
+      setProofError('Certificate file must be between 1 byte and 5 MB.');
+      return;
+    }
+    setProofFile(selected);
+  };
+
   const handleProofSubmit = async (event) => {
     event.preventDefault();
     if (submittingProof || !enrollment) return;
@@ -131,8 +161,8 @@ export function StudentEnrollmentDetailPage() {
 
     const trimmedUrl = proofUrl.trim();
     const trimmedRef = proofReference.trim();
-    if (!trimmedUrl && !trimmedRef) {
-      setProofError('Provide either a certificate verification URL or a certificate reference.');
+    if (!proofFile && !trimmedUrl && !trimmedRef) {
+      setProofError('Upload a PDF/JPG/PNG certificate file or provide a verification URL or reference.');
       return;
     }
     if (trimmedUrl && !safeExternalUrl(trimmedUrl)) {
@@ -142,12 +172,21 @@ export function StudentEnrollmentDetailPage() {
 
     setSubmittingProof(true);
     try {
-      await enrollmentsApi.submitProof(enrollment.id, {
-        proof_url: trimmedUrl,
-        proof_reference: trimmedRef,
-      });
+      if (proofFile) {
+        const formData = new FormData();
+        formData.append('file', proofFile);
+        if (trimmedUrl) formData.append('proof_url', trimmedUrl);
+        if (trimmedRef) formData.append('proof_reference', trimmedRef);
+        await enrollmentsApi.submitProof(enrollment.id, formData);
+      } else {
+        await enrollmentsApi.submitProof(enrollment.id, {
+          proof_url: trimmedUrl,
+          proof_reference: trimmedRef,
+        });
+      }
       setProofUrl('');
       setProofReference('');
+      setProofFile(null);
       toast.success('Completion proof submitted for mentor review!');
       await loadAll();
     } catch (err) {
@@ -368,9 +407,29 @@ export function StudentEnrollmentDetailPage() {
           {canSubmitProof ? (
             <form onSubmit={handleProofSubmit} className="mt-4 space-y-4">
               {proofError && <Alert variant="error">{proofError}</Alert>}
+              <div>
+                <label
+                  htmlFor="proof-file"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700"
+                >
+                  Certificate file (PDF, JPG, PNG — max 5 MB)
+                </label>
+                <input
+                  id="proof-file"
+                  type="file"
+                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                  onChange={handleProofFileChange}
+                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
+                />
+                {proofFile && (
+                  <p className="mt-1 text-xs text-emerald-700">
+                    Selected: {proofFile.name} ({Math.max(1, Math.round(proofFile.size / 1024))} KB)
+                  </p>
+                )}
+              </div>
               <InputField
                 id="proof-url"
-                label="Certificate verification URL"
+                label="Certificate verification URL (optional if file uploaded)"
                 type="url"
                 placeholder="https://certificates.example.com/verify/abc123"
                 value={proofUrl}
@@ -378,7 +437,7 @@ export function StudentEnrollmentDetailPage() {
               />
               <InputField
                 id="proof-reference"
-                label="Certificate reference / credential ID"
+                label="Certificate reference / credential ID (optional)"
                 type="text"
                 placeholder="CERT-2026-1234"
                 value={proofReference}
@@ -441,6 +500,7 @@ export function StudentEnrollmentDetailPage() {
                           <span className="font-mono">{ver.proof_reference}</span>
                         </p>
                       )}
+                      <ProofActions verification={ver} />
                       {ver.decided_at && (
                         <p className="mt-1 text-slate-500">
                           Reviewed {formatDateTime(ver.decided_at)}
@@ -473,44 +533,60 @@ export function StudentEnrollmentDetailPage() {
               description="Use the progress update form above to record your first study milestone."
             />
           ) : (
-            <ol className="space-y-3">
-              {history.map((entry) => (
-                <li
-                  key={entry.id}
-                  className="rounded-xl border border-slate-200 bg-white p-4 text-sm"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Badge variant={entry.progress_percent === 100 ? 'success' : 'info'}>
-                        {entry.previous_progress !== undefined && entry.previous_progress !== null
-                          ? `${entry.previous_progress}% → ${entry.progress_percent}%`
-                          : `${entry.progress_percent}%`}
-                      </Badge>
-                      {entry.current_module && (
-                        <span className="font-semibold text-slate-900">
-                          {entry.current_module}
-                        </span>
-                      )}
+            <ol className="relative space-y-4 border-l-2 border-slate-200 pl-5">
+              {history.map((entry, idx) => {
+                const isLatest = idx === history.length - 1;
+                return (
+                  <li
+                    key={entry.id}
+                    className={`relative rounded-xl border p-4 text-sm ${
+                      isLatest
+                        ? 'border-indigo-300 bg-indigo-50/40 shadow-sm'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`absolute -left-[27px] top-5 h-3 w-3 rounded-full border-2 border-white ${
+                        isLatest ? 'bg-indigo-600 ring-2 ring-indigo-200' : 'bg-slate-400'
+                      }`}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={entry.progress_percent === 100 ? 'success' : 'info'}>
+                          {entry.previous_progress !== undefined && entry.previous_progress !== null
+                            ? `${entry.previous_progress}% → ${entry.progress_percent}%`
+                            : `${entry.progress_percent}%`}
+                        </Badge>
+                        <Badge variant={isLatest ? 'indigo' : 'neutral'}>
+                          {isLatest ? 'Latest Update' : 'Previous Update'}
+                        </Badge>
+                        {entry.current_module && (
+                          <span className="font-semibold text-slate-900">
+                            {entry.current_module}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs text-slate-500">
+                        {formatDateTime(entry.created_at)}
+                      </span>
                     </div>
-                    <span className="text-xs text-slate-500">
-                      {formatDateTime(entry.created_at)}
-                    </span>
-                  </div>
-                  {entry.note && <p className="mt-2 text-slate-600">{entry.note}</p>}
-                  {(entry.completed_modules || []).length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {entry.completed_modules.map((mod) => (
-                        <span
-                          key={mod}
-                          className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700"
-                        >
-                          {mod}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </li>
-              ))}
+                    {entry.note && <p className="mt-2 text-slate-600">{entry.note}</p>}
+                    {(entry.completed_modules || []).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {entry.completed_modules.map((mod) => (
+                          <span
+                            key={mod}
+                            className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700"
+                          >
+                            {mod}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ol>
           )}
         </div>
