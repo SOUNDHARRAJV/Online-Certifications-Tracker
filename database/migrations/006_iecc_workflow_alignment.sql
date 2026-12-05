@@ -1,5 +1,3 @@
-USE online_certifications_tracker;
-
 -- Map deprecated workflow statuses safely without losing historical rows.
 UPDATE certification_enrollments
 SET enrollment_status = 'in_progress'
