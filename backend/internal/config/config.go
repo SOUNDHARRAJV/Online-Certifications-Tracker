@@ -61,7 +61,7 @@ func Load() (Config, error) {
 
 	cfg := Config{
 		AppPort:            appPort,
-		AppEnv:             stringEnv("APP_ENV", "development"),
+		AppEnv:             strings.ToLower(stringEnv("APP_ENV", "development")),
 		DBHost:             strings.TrimSpace(os.Getenv("DB_HOST")),
 		DBPort:             dbPort,
 		DBUser:             strings.TrimSpace(os.Getenv("DB_USER")),
@@ -89,8 +89,27 @@ func Load() (Config, error) {
 	if len(cfg.JWTSecret) < 32 {
 		return Config{}, fmt.Errorf("JWT_SECRET must be at least 32 bytes")
 	}
+	if isPlaceholderSecret(cfg.JWTSecret) {
+		return Config{}, fmt.Errorf("JWT_SECRET must not use a placeholder value")
+	}
+	if cfg.AppEnv == "production" {
+		if len(cfg.CORSAllowedOrigins) == 0 {
+			return Config{}, fmt.Errorf("CORS_ALLOWED_ORIGINS must configure at least one explicit origin in production")
+		}
+		for _, origin := range cfg.CORSAllowedOrigins {
+			if origin == "*" {
+				return Config{}, fmt.Errorf("CORS_ALLOWED_ORIGINS must not contain wildcard '*' in production")
+			}
+		}
+	}
 
 	return cfg, nil
+}
+
+func isPlaceholderSecret(secret string) bool {
+	lower := strings.ToLower(strings.TrimSpace(secret))
+	return strings.HasPrefix(lower, "replace_with_") ||
+		strings.Contains(lower, "changeme")
 }
 
 func intEnv(key string, fallback int) (int, error) {

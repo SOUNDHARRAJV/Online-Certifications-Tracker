@@ -47,8 +47,9 @@ type AuthClaims struct {
 }
 
 type AuthService struct {
-	users     UserStore
-	jwtSecret []byte
+	users          UserStore
+	jwtSecret      []byte
+	productionMode bool
 }
 
 func NewAuthService(users UserStore, jwtSecret string) (*AuthService, error) {
@@ -56,6 +57,11 @@ func NewAuthService(users UserStore, jwtSecret string) (*AuthService, error) {
 		return nil, ErrInvalidJWTSecret
 	}
 	return &AuthService{users: users, jwtSecret: []byte(jwtSecret)}, nil
+}
+
+// SetProductionMode disables development seed accounts (@example.test) when running in production.
+func (s *AuthService) SetProductionMode(enabled bool) {
+	s.productionMode = enabled
 }
 
 func (s *AuthService) Register(ctx context.Context, name, email, password string) (*models.User, error) {
@@ -90,6 +96,9 @@ func (s *AuthService) Login(ctx context.Context, email, password string) (*model
 	email, err := normalizeEmail(email)
 	if err != nil {
 		return nil, "", ErrInvalidEmail
+	}
+	if s.productionMode && strings.HasSuffix(email, "@example.test") {
+		return nil, "", ErrInvalidCredentials
 	}
 	if len(password) < MinPasswordBytes || len(password) > MaxPasswordBytes {
 		return nil, "", ErrPasswordLength

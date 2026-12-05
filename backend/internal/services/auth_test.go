@@ -251,3 +251,31 @@ func TestNewAuthServiceRejectsWeakSecret(t *testing.T) {
 		t.Fatalf("NewAuthService() error = %v, want ErrInvalidJWTSecret", err)
 	}
 }
+
+func TestProductionModeBlocksDevSeedAccounts(t *testing.T) {
+	hash, err := HashPassword("password")
+	if err != nil {
+		t.Fatalf("HashPassword(): %v", err)
+	}
+	users := &memoryUsers{
+		user: &models.User{
+			ID:           5,
+			Name:         "Casey Student",
+			Email:        "casey.student@example.test",
+			PasswordHash: hash,
+			Role:         models.RoleStudent,
+			Status:       1,
+		},
+	}
+	auth := newTestAuth(t, users)
+	auth.SetProductionMode(true)
+
+	if _, _, err := auth.Login(context.Background(), "casey.student@example.test", "password"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("production login for @example.test seed account err = %v, want ErrInvalidCredentials", err)
+	}
+
+	auth.SetProductionMode(false)
+	if _, token, err := auth.Login(context.Background(), "casey.student@example.test", "password"); err != nil || token == "" {
+		t.Fatalf("development login for @example.test failed: err=%v token=%q", err, token)
+	}
+}

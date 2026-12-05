@@ -46,7 +46,7 @@ func run() error {
 	if err := router.SetTrustedProxies(nil); err != nil {
 		return fmt.Errorf("configure trusted proxies: %w", err)
 	}
-	router.Use(gin.Logger(), gin.Recovery(), middleware.CORSWithOrigins(cfg.CORSAllowedOrigins))
+	router.Use(gin.Logger(), gin.Recovery(), middleware.CORSWithConfig(cfg.CORSAllowedOrigins, cfg.AppEnv == "production"))
 	if err := routes.Register(router, db, cfg); err != nil {
 		return err
 	}

@@ -332,6 +332,104 @@ func TestMySQLIECCEndToEndCompliance(t *testing.T) {
 			t.Fatalf("GET %s = %d, want 400", bad, res.Code)
 		}
 	}
+
+	// 13. Registration, authentication failures, invalid JSON payloads, mentor assignment restrictions, and DB rollback integrity.
+	regEmail := "e2e-reg-" + suffix + "@test.local"
+	defer func() {
+		_, _ = db.ExecContext(ctx, "DELETE FROM mentor_student_mapping WHERE student_id IN (SELECT id FROM users WHERE email = ?)", regEmail)
+		_, _ = db.ExecContext(ctx, "DELETE FROM users WHERE email = ?", regEmail)
+	}()
+
+	// Register ignores injected role:"admin" and creates student; duplicate email returns 409.
+	regRes := doJSON(t, router, http.MethodPost, "/api/auth/register", `{"name":"E2E Registered","email":"`+regEmail+`","password":"ValidPassword123","role":"admin"}`, "")
+	if regRes.Code != http.StatusCreated {
+		t.Fatalf("register = %d, body=%s", regRes.Code, regRes.Body.String())
+	}
+	var regUser struct {
+		User struct {
+			ID   uint64 `json:"id"`
+			Role string `json:"role"`
+		} `json:"user"`
+	}
+	mustDecode(t, regRes.Body.Bytes(), &regUser)
+	if regUser.User.Role != "student" {
+		t.Fatalf("registered role = %q, want student", regUser.User.Role)
+	}
+	if dupReg := doJSON(t, router, http.MethodPost, "/api/auth/register", `{"name":"Dup","email":"`+regEmail+`","password":"ValidPassword123"}`, ""); dupReg.Code != http.StatusConflict {
+		t.Fatalf("duplicate register = %d, want 409", dupReg.Code)
+	}
+
+	// Auth failures: wrong password, tampered token, missing auth.
+	if badLogin := doJSON(t, router, http.MethodPost, "/api/auth/login", `{"email":"`+regEmail+`","password":"WrongPassword123"}`, ""); badLogin.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong password login = %d, want 401", badLogin.Code)
+	}
+	if badToken := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/mine", "", caseyToken+"tampered"); badToken.Code != http.StatusUnauthorized {
+		t.Fatalf("tampered token = %d, want 401", badToken.Code)
+	}
+	if noAuth := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/mine", "", ""); noAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("missing auth = %d, want 401", noAuth.Code)
+	}
+
+	// Invalid JSON payloads return 400.
+	for _, invalid := range []struct {
+		method, path, body, tok string
+	}{
+		{http.MethodPost, "/api/certs", `{not-json`, adminToken},
+		{http.MethodPost, "/api/certs/" + u64(createdCertID) + "/enroll", `{"user_id":0}`, adminToken},
+		{http.MethodPut, "/api/certs/enrollments/" + u64(assignedEnr.Enrollment.ID) + "/progress", `{"progress_percent":105}`, taylorToken},
+		{http.MethodPost, "/api/certs/enrollments/" + u64(assignedEnr.Enrollment.ID) + "/submit", `{"proof_url":"javascript:alert(1)"}`, taylorToken},
+		{http.MethodPut, "/api/admin/enrollments/" + u64(assignedEnr.Enrollment.ID) + "/progress", `{"progress_percent":20,"reason":""}`, adminToken},
+	} {
+		if res := doJSON(t, router, invalid.method, invalid.path, invalid.body, invalid.tok); res.Code != http.StatusBadRequest {
+			t.Fatalf("invalid payload %s %s = %d, want 400; body=%s", invalid.method, invalid.path, res.Code, res.Body.String())
+		}
+	}
+
+	// Mentor assignment restrictions: invalid roles (422), self-assignment (400), duplicate (409), reassignment history, end assignment.
+	if res := doJSON(t, router, http.MethodPost, "/api/admin/mentor-assignments", `{"mentor_id":5,"student_id":5}`, adminToken); res.Code != http.StatusBadRequest {
+		t.Fatalf("self mentor assignment = %d, want 400", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/admin/mentor-assignments", `{"mentor_id":5,"student_id":`+u64(regUser.User.ID)+`}`, adminToken); res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("student-as-mentor assignment = %d, want 422", res.Code)
+	}
+	assignMentorRes := doJSON(t, router, http.MethodPost, "/api/admin/mentor-assignments", `{"mentor_id":3,"student_id":`+u64(regUser.User.ID)+`}`, adminToken)
+	if assignMentorRes.Code != http.StatusCreated {
+		t.Fatalf("mentor assignment = %d, body=%s", assignMentorRes.Code, assignMentorRes.Body.String())
+	}
+	if dupAssign := doJSON(t, router, http.MethodPost, "/api/admin/mentor-assignments", `{"mentor_id":3,"student_id":`+u64(regUser.User.ID)+`}`, adminToken); dupAssign.Code != http.StatusConflict {
+		t.Fatalf("duplicate mentor assignment = %d, want 409", dupAssign.Code)
+	}
+	// Reassign to mentor 4 -> previous ends, new active created.
+	reassignRes := doJSON(t, router, http.MethodPost, "/api/admin/mentor-assignments", `{"mentor_id":4,"student_id":`+u64(regUser.User.ID)+`}`, adminToken)
+	if reassignRes.Code != http.StatusCreated {
+		t.Fatalf("mentor reassignment = %d, body=%s", reassignRes.Code, reassignRes.Body.String())
+	}
+	var activeMappings int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM mentor_student_mapping WHERE student_id = ? AND status = 1", regUser.User.ID).Scan(&activeMappings); err != nil || activeMappings != 1 {
+		t.Fatalf("active mentor mappings = %d, err = %v; want 1", activeMappings, err)
+	}
+
+	// Database transaction & rollback integrity: failed progress updates leave enrollment & log count unchanged.
+	var logsBefore int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM certification_progress_logs WHERE enrollment_id = ?", assignedEnr.Enrollment.ID).Scan(&logsBefore); err != nil {
+		t.Fatalf("count logs before: %v", err)
+	}
+	// First update of 0% fails (400) -> rollback leaves progress 0 and logs unchanged.
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(assignedEnr.Enrollment.ID)+"/progress", `{"progress_percent":0}`, taylorToken); res.Code != http.StatusBadRequest {
+		t.Fatalf("0%% update = %d, want 400", res.Code)
+	}
+	var logsAfter int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM certification_progress_logs WHERE enrollment_id = ?", assignedEnr.Enrollment.ID).Scan(&logsAfter); err != nil || logsAfter != logsBefore {
+		t.Fatalf("logs count changed after rollback: before=%d after=%d err=%v", logsBefore, logsAfter, err)
+	}
+
+	// Audit history endpoints return chronological logs and verification decisions.
+	if res := doJSON(t, router, http.MethodGet, "/api/enrollments/2/verifications", "", caseyToken); res.Code != http.StatusOK {
+		t.Fatalf("enrollment verifications = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodGet, "/api/verifications/history", "", morganToken); res.Code != http.StatusOK {
+		t.Fatalf("mentor verification history = %d, body=%s", res.Code, res.Body.String())
+	}
 }
 
 func loginAs(t *testing.T, router *gin.Engine, email, password string) string {

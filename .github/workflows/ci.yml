@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, iecc_certifications_tracker_fix]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend:
+    name: Backend Go & MySQL Integration
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: online_certifications_tracker
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: backend/go.sum
+
+      - name: Install MySQL client
+        run: sudo apt-get update && sudo apt-get install -y mysql-client
+
+      - name: Verify Go formatting
+        working-directory: backend
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        working-directory: backend
+        run: go vet ./...
+
+      - name: Initialize schema, seed, and test idempotent migration 006
+        run: |
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/schema.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/seed.sql
+          mysql -h 127.0.0.1 -P 3306 -u root -pci_root_password < database/migrations/006_iecc_workflow_alignment.sql
+
+      - name: Run Go unit and MySQL integration tests
+        working-directory: backend
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 3306
+          DB_USER: root
+          DB_PASSWORD: ci_root_password
+          DB_NAME: online_certifications_tracker
+          JWT_SECRET: ci-only-jwt-secret-at-least-32-bytes-long
+          MYSQL_INTEGRATION: '1'
+        run: go test -p 1 -v -count=1 ./...
+
+  frontend:
+    name: Frontend Vitest & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run Vitest unit and workflow tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Run Vite production build
+        working-directory: frontend
+        run: npm run build

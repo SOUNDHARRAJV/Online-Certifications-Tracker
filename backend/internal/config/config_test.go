@@ -59,3 +59,31 @@ func TestLoadSupportsPortFallbackAndCORSOrigins(t *testing.T) {
 		t.Fatalf("CORSAllowedOrigins = %+v, want trimmed origins", cfg.CORSAllowedOrigins)
 	}
 }
+
+func TestLoadRejectsPlaceholderSecretAndUnsafeProductionCORS(t *testing.T) {
+	t.Run("rejects placeholder JWT_SECRET", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("JWT_SECRET", "replace_with_at_least_32_random_bytes")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() accepted placeholder JWT_SECRET")
+		}
+	})
+
+	t.Run("requires explicit CORS_ALLOWED_ORIGINS in production", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("CORS_ALLOWED_ORIGINS", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() allowed empty CORS_ALLOWED_ORIGINS in production")
+		}
+	})
+
+	t.Run("rejects wildcard CORS origin in production", func(t *testing.T) {
+		setRequiredEnvironment(t)
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com,*")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() allowed wildcard CORS origin in production")
+		}
+	})
+}

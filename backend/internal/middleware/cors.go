@@ -17,6 +17,10 @@ func CORS() gin.HandlerFunc {
 }
 
 func CORSWithOrigins(allowedOrigins []string) gin.HandlerFunc {
+	return CORSWithConfig(allowedOrigins, false)
+}
+
+func CORSWithConfig(allowedOrigins []string, production bool) gin.HandlerFunc {
 	origins := make(map[string]struct{}, len(allowedOrigins))
 	for _, origin := range allowedOrigins {
 		trimmed := strings.TrimRight(strings.TrimSpace(origin), "/")
@@ -24,7 +28,7 @@ func CORSWithOrigins(allowedOrigins []string) gin.HandlerFunc {
 			origins[trimmed] = struct{}{}
 		}
 	}
-	if len(origins) == 0 {
+	if len(origins) == 0 && !production {
 		origins = developmentOrigins
 	}
 
