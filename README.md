@@ -176,16 +176,31 @@ mysql --user=root --password --database=online_certifications_tracker --execute=
 
 ### Upgrading an older database
 
-Apply `database/migrations/001_certification_management.sql` through `006_iecc_workflow_alignment.sql` in order. Do not apply migrations on a fresh `schema.sql` initialization.
+Apply `database/migrations/001_certification_management.sql` through `006_iecc_workflow_alignment.sql` in order. Migration `006_iecc_workflow_alignment.sql` is idempotent and checks `INFORMATION_SCHEMA` before altering `certification_progress_logs`, so it will not fail on duplicate columns if accidentally re-applied.
+
+### Migration & recovery procedure
+
+1. **Pre-migration backup** (required before applying any DDL/DML migration):
+   ```powershell
+   mysqldump --single-transaction --routines --triggers -h <HOST> -u <USER> -p online_certifications_tracker > backup_pre_migration.sql
+   ```
+2. **Apply migration in a maintenance window**:
+   ```powershell
+   Get-Content database\migrations\006_iecc_workflow_alignment.sql -Raw | & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" --host=<HOST> --user=<USER> --password
+   ```
+3. **Post-migration verification**:
+   - Confirm zero legacy statuses remain: `SELECT DISTINCT enrollment_status FROM certification_enrollments;` (only `enrolled`, `in_progress`, `submitted`, `verified`, `rejected`).
+   - Confirm `previous_progress` exists on `certification_progress_logs`.
+4. **Rollback / recovery** if verification fails:
+   ```powershell
+   Get-Content backup_pre_migration.sql -Raw | & "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" --host=<HOST> --user=<USER> --password online_certifications_tracker
+   ```
 
 ### Production database hardening & backup
 
 1. Create a least-privilege application account using `database/production_user.sql` (`SELECT, INSERT, UPDATE, DELETE` only).
 2. Enable `DB_TLS=true` when connecting to managed cloud MySQL instances.
-3. Back up regularly before any schema migration:
-   ```bash
-   mysqldump --single-transaction --routines --triggers -h <HOST> -u <USER> -p online_certifications_tracker > backup_$(date +%F).sql
-   ```
+3. Ensure `APP_ENV=production` is set along with an explicit `CORS_ALLOWED_ORIGINS` allowlist and a non-placeholder 32+ byte `JWT_SECRET`. In `APP_ENV=production`, development `@example.test` seed accounts are blocked from logging in.
 
 ### Local development seed accounts
 

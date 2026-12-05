@@ -6,6 +6,8 @@ import { AdminCertificationsPage } from '../pages/admin/AdminCertificationsPage'
 import { AdminEnrollmentsPage } from '../pages/admin/AdminEnrollmentsPage';
 import { StudentEnrollmentDetailPage } from '../pages/student/StudentEnrollmentDetailPage';
 import { MentorVerificationCentrePage } from '../pages/mentor/MentorVerificationCentrePage';
+import { LoginPage } from '../pages/LoginPage';
+import { AuthProvider } from '../context/AuthContext';
 import { configureApiAuth } from '../services/api';
 
 function jsonResponse(body, status = 200) {
@@ -330,5 +332,127 @@ describe('IECC Mandatory UI Workflows', () => {
         }),
       );
     });
+  });
+
+  it('LoginPage displays server 401 authentication failure cleanly', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse({ message: 'Invalid email or password' }, 401),
+    );
+
+    render(
+      <ToastProvider>
+        <AuthProvider>
+          <MemoryRouter initialEntries={['/login']}>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthProvider>
+      </ToastProvider>,
+    );
+
+    fireEvent.change(await screen.findByLabelText(/email address/i), {
+      target: { value: 'casey.student@example.test' },
+    });
+    fireEvent.change(screen.getByLabelText(/password/i), {
+      target: { value: 'wrongpassword' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+
+    expect(await screen.findByText('Invalid email or password')).toBeInTheDocument();
+  });
+
+  it('AdminEnrollmentsPage blocks empty override reason without calling backend', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.includes('/admin/enrollments')) {
+        return Promise.resolve(
+          jsonResponse({
+            enrollments: [
+              {
+                id: 1,
+                student_id: 5,
+                student_name: 'Casey Student',
+                certification: { id: 1, title: 'Google Data Analytics', provider: 'Google' },
+                progress_percent: 35,
+                status: 'in_progress',
+                enrollment_date: '2026-10-01T00:00:00Z',
+                active: true,
+              },
+            ],
+            pagination: { page: 1, page_size: 15, total: 1, total_pages: 1 },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ users: [], certifications: [] }));
+    });
+
+    render(
+      <ToastProvider>
+        <MemoryRouter>
+          <AdminEnrollmentsPage />
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText('Google Data Analytics')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /override progress/i }));
+    const reasonInput = await screen.findByLabelText(/mandatory override reason/i);
+    fireEvent.change(reasonInput, { target: { value: '   ' } });
+    fireEvent.submit(reasonInput.closest('form'));
+
+    expect(await screen.findByText(/explicit override reason is required/i)).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/admin/enrollments/1/progress'),
+      expect.anything(),
+    );
+  });
+
+  it('StudentEnrollmentDetailPage blocks decreasing progress and invalid proof URLs client-side', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const target = String(url);
+      if (target.endsWith('/enrollments/1')) {
+        return Promise.resolve(
+          jsonResponse({
+            enrollment: {
+              id: 1,
+              student_id: 5,
+              certification: { id: 1, title: 'Google Data Analytics', provider: 'Google', category: 'Data', duration: 180 },
+              progress_percent: 100,
+              status: 'in_progress',
+              enrollment_date: '2026-10-01T00:00:00Z',
+              active: true,
+            },
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ progress: [], verifications: [] }));
+    });
+
+    render(
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/student/certifications/1']}>
+          <Routes>
+            <Route path="/student/certifications/:id" element={<StudentEnrollmentDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
+    );
+
+    expect(await screen.findByText('Google Data Analytics')).toBeInTheDocument();
+    const numInput = screen.getByLabelText(/completion percentage number/i);
+    fireEvent.change(numInput, { target: { value: '50' } });
+    fireEvent.submit(numInput.closest('form'));
+    expect(await screen.findByText(/cannot decrease below your current 100%/i)).toBeInTheDocument();
+
+    const proofInput = screen.getByLabelText(/certificate verification url/i);
+    fireEvent.change(proofInput, { target: { value: 'javascript:alert(1)' } });
+    fireEvent.submit(proofInput.closest('form'));
+    expect(await screen.findByText(/valid http:\/\/ or https:\/\/ url/i)).toBeInTheDocument();
+
+    expect(fetchSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('/proof'),
+      expect.anything(),
+    );
   });
 });

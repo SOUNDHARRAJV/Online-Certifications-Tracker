@@ -21,6 +21,7 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("initialize authentication service: %w", err)
 	}
+	authService.SetProductionMode(cfg.AppEnv == "production")
 	authHandler := handlers.NewAuthHandler(authService)
 
 	api := router.Group("/api")

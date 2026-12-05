@@ -29,6 +29,17 @@ func TestSecurityHeadersMiddleware(t *testing.T) {
 	if res.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
 		t.Fatalf("missing Referrer-Policy header")
 	}
+	if res.Header().Get("Content-Security-Policy") == "" {
+		t.Fatalf("missing Content-Security-Policy header")
+	}
+
+	httpsRes := httptest.NewRecorder()
+	httpsReq := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	httpsReq.Header.Set("X-Forwarded-Proto", "https")
+	router.ServeHTTP(httpsRes, httpsReq)
+	if httpsRes.Header().Get("Strict-Transport-Security") == "" {
+		t.Fatalf("missing Strict-Transport-Security header on HTTPS request")
+	}
 }
 
 func TestCORSWithOrigins(t *testing.T) {
@@ -54,6 +65,20 @@ func TestCORSWithOrigins(t *testing.T) {
 		router.ServeHTTP(res, req)
 		if got := res.Header().Get("Access-Control-Allow-Origin"); got != "" {
 			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+	})
+
+	t.Run("production mode does not fall back to localhost origins", func(t *testing.T) {
+		prodRouter := gin.New()
+		prodRouter.Use(CORSWithConfig(nil, true))
+		prodRouter.GET("/data", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/data", nil)
+		req.Header.Set("Origin", "http://localhost:5173")
+		prodRouter.ServeHTTP(res, req)
+		if got := res.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("production Access-Control-Allow-Origin = %q, want empty", got)
 		}
 	})
 }
