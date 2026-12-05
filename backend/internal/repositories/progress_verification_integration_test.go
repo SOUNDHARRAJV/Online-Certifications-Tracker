@@ -129,9 +129,9 @@ VALUES (?, 'Stage 7 integration fixture', 'Test provider', 'Testing', 'beginner'
 		t.Fatalf("progress history = %+v, error = %v; want two chronological entries", history, err)
 	}
 	pendingCompletion, err := repository.GetByID(ctx, first.ID)
-	if err != nil || pendingCompletion.EnrollmentStatus != "pending_completion" ||
+	if err != nil || pendingCompletion.EnrollmentStatus != "in_progress" ||
 		pendingCompletion.CompletionStatus == "completed" {
-		t.Fatalf("100%% progress should await proof and review: enrollment=%+v error=%v", pendingCompletion, err)
+		t.Fatalf("100%% progress should remain in_progress until proof and review: enrollment=%+v error=%v", pendingCompletion, err)
 	}
 	proof, err := repository.SubmitProof(ctx, first.ID, studentID, "https://cert.example/"+suffix, "")
 	if err != nil {

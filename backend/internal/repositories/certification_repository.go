@@ -14,15 +14,17 @@ import (
 var ErrCertificationNotFound = errors.New("certification not found")
 
 type CertificationFilter struct {
-	Search     string
-	Category   string
-	Provider   string
-	Difficulty string
-	Status     uint8
-	SortBy     string
-	SortOrder  string
-	Limit      int
-	Offset     int64
+	Search             string
+	Category           string
+	Provider           string
+	Difficulty         string
+	Status             uint8
+	IncludeAllStatuses bool
+	EnrollmentOpen     *uint8
+	SortBy             string
+	SortOrder          string
+	Limit              int
+	Offset             int64
 }
 
 type CertificationUpdate struct {
@@ -93,8 +95,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 }
 
 func (r *CertificationRepository) List(ctx context.Context, filter CertificationFilter) ([]models.Certification, int64, error) {
-	conditions := []string{"status = ?"}
-	args := []any{filter.Status}
+	conditions := make([]string, 0, 6)
+	args := make([]any, 0, 6)
+	if !filter.IncludeAllStatuses {
+		conditions = append(conditions, "status = ?")
+		args = append(args, filter.Status)
+	}
+	if filter.EnrollmentOpen != nil {
+		conditions = append(conditions, "enrollment_open = ?")
+		args = append(args, *filter.EnrollmentOpen)
+	}
 	if filter.Search != "" {
 		conditions = append(conditions, "title LIKE ?")
 		args = append(args, "%"+filter.Search+"%")
@@ -111,10 +121,13 @@ func (r *CertificationRepository) List(ctx context.Context, filter Certification
 		conditions = append(conditions, "difficulty = ?")
 		args = append(args, filter.Difficulty)
 	}
-	where := strings.Join(conditions, " AND ")
+	whereClause := ""
+	if len(conditions) > 0 {
+		whereClause = " WHERE " + strings.Join(conditions, " AND ")
+	}
 
 	var total int64
-	countQuery := "SELECT COUNT(*) FROM certifications WHERE " + where
+	countQuery := "SELECT COUNT(*) FROM certifications" + whereClause
 	if err := r.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count certifications: %w", err)
 	}
@@ -127,7 +140,7 @@ func (r *CertificationRepository) List(ctx context.Context, filter Certification
 	if filter.SortOrder == "asc" {
 		sortOrder = "ASC"
 	}
-	query := certificationSelect + " WHERE " + where +
+	query := certificationSelect + whereClause +
 		" ORDER BY " + sortColumn + " " + sortOrder +
 		" LIMIT ? OFFSET ?"
 	listArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)

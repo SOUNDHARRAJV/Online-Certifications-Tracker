@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"online-certifications-tracker/backend/internal/middleware"
+	"online-certifications-tracker/backend/internal/models"
 	"online-certifications-tracker/backend/internal/repositories"
 	"online-certifications-tracker/backend/internal/services"
 )
@@ -32,6 +33,10 @@ type createEnrollmentRequest struct {
 	CertificationID uint64 `json:"certification_id"`
 }
 
+type adminAssignRequest struct {
+	UserID uint64 `json:"user_id"`
+}
+
 type enrollmentStatusRequest struct {
 	Status string `json:"status"`
 }
@@ -43,10 +48,42 @@ func (h *EnrollmentHandler) Create(c *gin.Context) {
 		return
 	}
 	identity, _ := middleware.CurrentIdentity(c)
-	enrollment, err := h.enrollments.Enroll(c.Request.Context(), identity.UserID, request.CertificationID)
+	h.handleEnrollOutcome(c, func() (*models.Enrollment, error) {
+		return h.enrollments.Enroll(c.Request.Context(), identity.UserID, request.CertificationID)
+	})
+}
+
+func (h *EnrollmentHandler) EnrollForCert(c *gin.Context) {
+	certID, ok := certificationID(c)
+	if !ok {
+		return
+	}
+	identity, _ := middleware.CurrentIdentity(c)
+	if identity.Role == models.RoleAdmin {
+		var request adminAssignRequest
+		if err := c.ShouldBindJSON(&request); err != nil || request.UserID == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "A valid user_id is required"})
+			return
+		}
+		h.handleEnrollOutcome(c, func() (*models.Enrollment, error) {
+			return h.enrollments.AdminAssign(c.Request.Context(), request.UserID, certID)
+		})
+		return
+	}
+	h.handleEnrollOutcome(c, func() (*models.Enrollment, error) {
+		return h.enrollments.Enroll(c.Request.Context(), identity.UserID, certID)
+	})
+}
+
+func (h *EnrollmentHandler) handleEnrollOutcome(c *gin.Context, action func() (*models.Enrollment, error)) {
+	enrollment, err := action()
 	switch {
 	case errors.Is(err, services.ErrInvalidEnrollmentInput):
-		c.JSON(http.StatusBadRequest, gin.H{"message": "A valid certification_id is required"})
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid enrollment parameters"})
+	case errors.Is(err, repositories.ErrUserNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Student not found"})
+	case errors.Is(err, repositories.ErrInvalidAssignmentTarget):
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Selected user must be an active student"})
 	case errors.Is(err, repositories.ErrCertificationUnavailable):
 		c.JSON(http.StatusNotFound, gin.H{"message": "Active certification not found"})
 	case errors.Is(err, repositories.ErrEnrollmentAlreadyExists):
@@ -57,6 +94,56 @@ func (h *EnrollmentHandler) Create(c *gin.Context) {
 	default:
 		c.JSON(http.StatusCreated, gin.H{"enrollment": enrollment})
 	}
+}
+
+func (h *EnrollmentHandler) AdminListEnrollments(c *gin.Context) {
+	var studentID uint64
+	if rawStudent := strings.TrimSpace(c.Query("student_id")); rawStudent != "" {
+		parsed, err := strconv.ParseUint(rawStudent, 10, 64)
+		if err != nil || parsed == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "student_id must be a positive integer"})
+			return
+		}
+		studentID = parsed
+	}
+	status := strings.ToLower(strings.TrimSpace(c.Query("status")))
+	if status != "" && !validEnrollmentStatus(status) {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Unsupported enrollment status filter"})
+		return
+	}
+	page, err := parsePositiveInt64(c.DefaultQuery("page", "1"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Page must be a positive integer"})
+		return
+	}
+	pageSize, err := parsePositiveInt64(c.DefaultQuery("page_size", strconv.Itoa(defaultEnrollmentPageSize)))
+	if err != nil || pageSize > maxEnrollmentPageSize {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Page size must be between 1 and 100"})
+		return
+	}
+	if page-1 > math.MaxInt64/pageSize {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Page is too large"})
+		return
+	}
+	result, err := h.enrollments.ListAllActive(c.Request.Context(), studentID, status, page, int(pageSize))
+	if err != nil {
+		log.Printf("list all enrollments failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+		return
+	}
+	totalPages := int64(0)
+	if result.Total > 0 {
+		totalPages = (result.Total-1)/pageSize + 1
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"enrollments": result.Enrollments,
+		"pagination": gin.H{
+			"page":        result.Page,
+			"page_size":   result.PageSize,
+			"total":       result.Total,
+			"total_pages": totalPages,
+		},
+	})
 }
 
 func (h *EnrollmentHandler) ListMe(c *gin.Context) {
@@ -162,6 +249,8 @@ func (h *EnrollmentHandler) SetStatus(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
 	case errors.Is(err, services.ErrEnrollmentForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+	case errors.Is(err, services.ErrDirectStatusForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"message": "Students cannot set enrollment status directly"})
 	case errors.Is(err, services.ErrInvalidStatusTransition):
 		c.JSON(http.StatusConflict, gin.H{"message": "Invalid enrollment status transition"})
 	case errors.Is(err, repositories.ErrEnrollmentChanged):
@@ -185,7 +274,7 @@ func enrollmentID(c *gin.Context) (uint64, bool) {
 
 func validEnrollmentStatus(status string) bool {
 	switch status {
-	case "enrolled", "in_progress", "submitted", "verified", "rejected", "cancelled", "withdrawn":
+	case "enrolled", "in_progress", "submitted", "verified", "rejected":
 		return true
 	default:
 		return false

@@ -1,350 +1,421 @@
-# API demonstrations
+# API Demonstrations (IECC Specification)
 
-Replace `8080` if `APP_PORT` differs. These requests assume the backend is running and connected to the initialized MySQL database.
+These three executable demonstrations run against a freshly initialized and seeded MySQL database (`database/schema.sql` + `database/seed.sql`) with the Go backend listening on `http://localhost:8080`.
 
-## Register
+Seed credentials used below (all local seed accounts use password `password`):
 
-```http
-POST http://localhost:8080/api/auth/register
-Content-Type: application/json
+| User ID | Email | Role | Mentor Mapping |
+| --- | --- | --- | --- |
+| `1` | `avery.admin@example.test` | `admin` | — |
+| `3` | `morgan.mentor@example.test` | `mentor` | Assigned to students `5` and `6` |
+| `4` | `riley.mentor@example.test` | `mentor` | Assigned to student `7` |
+| `5` | `casey.student@example.test` | `student` | Mentor `3` |
+| `6` | `taylor.student@example.test` | `student` | Mentor `3` |
+| `7` | `quinn.student@example.test` | `student` | Mentor `4` |
+
+Seeded enrollment IDs on a fresh database:
+
+- Enrollment `1`: Student `5` (Casey), Certification `1`, `35%`, `in_progress`
+- Enrollment `2`: Student `5` (Casey), Certification `3`, `100%`, `submitted`
+- Enrollment `3`: Student `6` (Taylor), Certification `2`, `100%`, `verified`
+- Enrollment `4`: Student `6` (Taylor), Certification `4`, `60%`, `in_progress`
+- Enrollment `5`: Student `7` (Quinn), Certification `5`, `0%`, `enrolled`
+- Enrollment `6`: Student `7` (Quinn), Certification `6`, `100%`, `rejected`
+
+---
+
+## Scenario 1: Happy Path (Create → Open → Enroll → Progress → Submit → Verify)
+
+### 1. Admin login
+
+```powershell
+$adminLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"avery.admin@example.test","password":"password"}'
+$ADMIN_TOKEN = $adminLogin.token
 ```
+
+Expected response (`200 OK`):
 
 ```json
 {
-  "name": "Test Student",
-  "email": "student@example.com",
-  "password": "SecurePassword123"
+  "message": "Login successful",
+  "token": "<ADMIN_JWT>",
+  "user": { "id": 1, "name": "Avery Admin", "email": "avery.admin@example.test", "role": "admin" }
 }
 ```
 
-New users are assigned the `student` role. Do not send role or status fields as a way to control account permissions.
+### 2. Admin creates a certification (initially closed)
 
-## Log in
-
-```http
-POST http://localhost:8080/api/auth/login
-Content-Type: application/json
+```powershell
+$createdCert = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs" `
+  -Headers @{ Authorization = "Bearer $ADMIN_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{
+    "title": "Go Cloud Security Specialist",
+    "description": "Hands-on certification covering secure Go services and SQL hardening.",
+    "provider": "IECC Academy",
+    "category": "Security",
+    "difficulty": "intermediate",
+    "duration": 25,
+    "skills": ["Go", "MySQL", "JWT"],
+    "enrollment_open": 0,
+    "status": 1
+  }'
 ```
+
+Expected response (`201 Created`, `certification.id = 10` on fresh seed):
 
 ```json
 {
-  "email": "student@example.com",
-  "password": "SecurePassword123"
+  "certification": {
+    "id": 10,
+    "title": "Go Cloud Security Specialist",
+    "enrollment_open": 0,
+    "status": 1
+  }
 }
 ```
 
-Copy the `token` from the successful response. It is an HS256 JWT that expires after 24 hours.
+### 3. Admin opens enrollment
 
-## Read the current user
-
-```http
-GET http://localhost:8080/api/auth/me
-Authorization: Bearer <JWT_TOKEN>
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/10" `
+  -Headers @{ Authorization = "Bearer $ADMIN_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{"enrollment_open": 1}'
 ```
 
-The API retrieves the current account from MySQL on each request. Responses contain no password or password hash. Disabled accounts are rejected even if their previously issued JWT has not expired.
+Expected response (`200 OK`): `certification.enrollment_open` is now `1`.
 
-## List certifications
+### 4. Student login
 
-`GET http://localhost:8080/api/certifications` is public and lists active certifications. Pagination defaults to page 1 with 20 results (maximum 100 per page).
-
-```http
-GET http://localhost:8080/api/certifications?search=cloud&category=Cloud&provider=Acme&difficulty=beginner&page=1&page_size=10&sort=name&order=asc
+```powershell
+$studentLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"casey.student@example.test","password":"password"}'
+$STUDENT_TOKEN = $studentLogin.token
 ```
 
-The response contains a `certifications` array and `pagination` metadata. Supported sort fields are `name` and `created_at`; difficulty is `beginner`, `intermediate`, or `advanced`. Inactive status filtering requires an admin bearer token.
+Expected response (`200 OK`): returns JWT for Casey (`id: 5`).
 
-## Get certification details
+### 5. Student enrolls
 
-```http
-GET http://localhost:8080/api/certifications/42
+```powershell
+$enrollment = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/10/enroll" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{}'
 ```
 
-Inactive certifications are returned only to admins. A nonexistent or public-inaccessible inactive certification returns `404 Not Found`.
-
-## Create a certification
-
-Use the admin token returned by login:
-
-```http
-POST http://localhost:8080/api/certifications
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-Content-Type: application/json
-```
+Expected response (`201 Created`, `enrollment.id = 7` on fresh seed):
 
 ```json
 {
-  "title": "Go Fundamentals",
-  "description": "Learn the Go programming language.",
-  "provider": "Acme Learning",
-  "category": "Programming",
-  "difficulty": "beginner",
-  "duration": 12.5,
-  "skills": ["Go", "SQL"],
-  "url": "https://example.com/certifications/go",
-  "image_url": "https://example.com/images/go.png",
-  "enrollment_open": 1,
-  "status": 1
+  "enrollment": {
+    "id": 7,
+    "student_id": 5,
+    "progress_percent": 0,
+    "status": "enrolled",
+    "completion_status": "pending",
+    "active": true
+  }
 }
 ```
 
-`description`, `title`, `provider`, `category`, `difficulty`, positive `duration`, and a non-empty `skills` array are required. The URL and image URL are optional and must be absolute HTTP(S) URLs when supplied. Status and enrollment availability are `1` for active/open and `0` for inactive/closed.
+### 6. Student updates progress to 20%
 
-## Update a certification
-
-Updates accept only the fields supplied in the JSON body; omitted values remain unchanged.
-
-```http
-PUT http://localhost:8080/api/certifications/42
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-Content-Type: application/json
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{
+    "progress_percent": 20,
+    "current_module": "Module 1: Threat Modeling",
+    "completed_modules": ["Module 1: Threat Modeling"],
+    "note": "Completed threat modeling labs."
+  }'
 ```
+
+Expected response (`201 Created`): `progress.progress_percent = 20`, `progress.enrollment_status = "in_progress"`.
+
+### 7. Student updates progress to 55%
+
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{
+    "progress_percent": 55,
+    "current_module": "Module 2: SQL Injection Defense",
+    "completed_modules": ["Module 1: Threat Modeling", "Module 2: SQL Injection Defense"],
+    "note": "Finished parameterized SQL exercises."
+  }'
+```
+
+Expected response (`201 Created`): `progress.progress_percent = 55`, `progress.enrollment_status = "in_progress"`.
+
+### 8. Student updates progress to 100%
+
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/7/progress" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{
+    "progress_percent": 100,
+    "current_module": "Capstone Assessment",
+    "completed_modules": ["Module 1: Threat Modeling", "Module 2: SQL Injection Defense", "Capstone Assessment"],
+    "note": "Passed final capstone assessment."
+  }'
+```
+
+Expected response (`201 Created`): `progress.progress_percent = 100`, `progress.enrollment_status = "in_progress"` (remains `in_progress` until proof is submitted).
+
+### 9. Student submits proof
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/7/submit" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{
+    "proof_url": "https://certificates.example.test/verify/casey-go-sec-2026",
+    "proof_reference": "IECC-GO-2026-007"
+  }'
+```
+
+Expected response (`201 Created`): creates pending verification record (`status: "pending"`) and updates enrollment to `submitted`.
+
+### 10. Mentor login
+
+```powershell
+$mentorLogin = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"morgan.mentor@example.test","password":"password"}'
+$MENTOR_TOKEN = $mentorLogin.token
+```
+
+Expected response (`200 OK`): returns JWT for Morgan Mentor (`id: 3`, assigned to Casey `id: 5`).
+
+### 11. Mentor views pending verification
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/pending" `
+  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" }
+```
+
+Expected response (`200 OK`): includes pending verification for `enrollment_id: 7` (`student_id: 5`).
+
+### 12. Mentor reviews progress history
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/7/logs" `
+  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" }
+```
+
+Expected response (`200 OK`): chronological array with `20%`, `55%`, and `100%` records.
+
+### 13. Mentor approves
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/7/verify" `
+  -Headers @{ Authorization = "Bearer $MENTOR_TOKEN" } `
+  -ContentType "application/json" `
+  -Body '{"action":"verify","remark":""}'
+```
+
+Expected response (`200 OK`):
 
 ```json
 {
-  "description": "Updated course description.",
-  "skills": ["Go", "REST APIs", "SQL"]
+  "verification": {
+    "enrollment_id": 7,
+    "student_id": 5,
+    "status": "approved",
+    "reviewer_id": 3
+  }
 }
 ```
 
-## Deactivate or reactivate
+### 14. Student checks the verified enrollment
 
-```http
-PATCH http://localhost:8080/api/certifications/42/status
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-Content-Type: application/json
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/7" `
+  -Headers @{ Authorization = "Bearer $STUDENT_TOKEN" }
 ```
+
+Expected response (`200 OK`): `enrollment.status = "verified"`, `enrollment.completion_status = "completed"`.
+
+---
+
+## Scenario 2: IDOR Protection (Cross-Student & Unassigned Mentor)
+
+Uses seeded accounts:
+- **Student A**: Casey (`id = 5`, `casey.student@example.test`)
+- **Student B**: Taylor (`id = 6`, `taylor.student@example.test`), owner of seeded **Enrollment `4`** (`progress_percent = 60`, `status = "in_progress"`).
+
+### 1. Student A logs in
+
+```powershell
+$studentA = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"casey.student@example.test","password":"password"}'
+$TOKEN_A = $studentA.token
+```
+
+### 2. Student A attempts unauthorized read of Student B's enrollment (`id = 4`) and logs
+
+```powershell
+try {
+  Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4" `
+    -Headers @{ Authorization = "Bearer $TOKEN_A" }
+} catch {
+  $_.Exception.Response.StatusCode.value__
+}
+try {
+  Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4/logs" `
+    -Headers @{ Authorization = "Bearer $TOKEN_A" }
+} catch {
+  $_.Exception.Response.StatusCode.value__
+}
+```
+
+Expected response (`403 Forbidden`):
 
 ```json
-{
-  "status": 0
+{ "message": "Insufficient permissions" }
+```
+
+### 3. Student A attempts unauthorized progress update on Student B's enrollment (`id = 4`)
+
+```powershell
+$idorBody = @'
+{"progress_percent":95,"current_module":"Tampered"}
+'@
+try {
+  Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/4/progress" `
+    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
+    -ContentType "application/json" -Body $idorBody
+} catch {
+  $_.Exception.Response.StatusCode.value__
 }
 ```
 
-`DELETE /api/certifications/42` is also admin-only and performs the same soft deactivation. Certification rows are never physically deleted by these APIs, preserving historical enrollment and progress records.
-
-## Enroll in a certification
-
-Use the student token. Student ownership is derived from the token; `user_id` is not accepted as an ownership value.
-
-```http
-POST http://localhost:8080/api/enrollments
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-Content-Type: application/json
-```
+Expected response (`403 Forbidden`):
 
 ```json
-{
-  "certification_id": 42
+{ "message": "Insufficient permissions" }
+```
+
+### 4. Confirm Student B's progress remains unchanged at 60%
+
+```powershell
+$studentB = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"taylor.student@example.test","password":"password"}'
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/certs/enrollments/4" `
+  -Headers @{ Authorization = "Bearer $($studentB.token)" }
+```
+
+Expected response (`200 OK`): `enrollment.progress_percent` is still `60`, `status` is still `"in_progress"`.
+
+*(Bonus check: Unassigned mentor `riley.mentor@example.test` (`id = 4`) requesting `GET /api/certs/enrollments/4` or `POST /api/certs/enrollments/2/verify` also receives `403 Forbidden`.)*
+
+---
+
+## Scenario 3: Illegal Transition & Double Submission / Double Verification
+
+Uses seeded **Enrollment `1`** owned by Casey (`id = 5`), which starts at `progress_percent = 35`, `status = "in_progress"`.
+
+### 1. Student attempts to submit before reaching 100%
+
+```powershell
+$earlyBody = @'
+{"proof_url":"https://certificates.example.test/early-submit"}
+'@
+try {
+  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
+    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
+    -ContentType "application/json" -Body $earlyBody
+} catch {
+  $_.Exception.Response.StatusCode.value__
 }
 ```
 
-An active and enrollment-open certification creates an `enrolled` record and returns `201 Created`. A missing or inactive/closed certification returns `404`; an existing active enrollment returns `409`.
-
-## List my enrollments and history
-
-```http
-GET http://localhost:8080/api/enrollments/me?page=1&page_size=20
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-```
-
-`GET /api/enrollments/history?page=1&page_size=20` returns the student's records including cancelled, withdrawn, and verified enrollments. Responses include certification details, enrollment date, progress, status, completion status, and pagination metadata.
-
-## Read enrollment details
-
-```http
-GET http://localhost:8080/api/enrollments/17
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-```
-
-Students can read only their own enrollment. Mentors can read enrollments only for students in `mentor_student_mapping`; admins can read any enrollment.
-
-## Change enrollment status
-
-The status endpoint is for student lifecycle actions (`in_progress`, `cancelled`, `withdrawn`). Verification decisions must use the audited verification endpoints below.
-
-```http
-PATCH http://localhost:8080/api/enrollments/17/status
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-Content-Type: application/json
-```
+Expected error response (`409 Conflict`):
 
 ```json
-{
-  "status": "in_progress"
+{ "message": "Enrollment must be at 100% and awaiting proof" }
+```
+
+### 2. Student updates progress to 100% and performs a valid submission
+
+```powershell
+Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/certs/enrollments/1/progress" `
+  -Headers @{ Authorization = "Bearer $TOKEN_A" } `
+  -ContentType "application/json" `
+  -Body '{"progress_percent":100,"current_module":"Capstone","note":"Completed Google Data Analytics"}'
+
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
+  -Headers @{ Authorization = "Bearer $TOKEN_A" } `
+  -ContentType "application/json" `
+  -Body '{"proof_url":"https://certificates.example.test/casey-gda-2026"}'
+```
+
+Expected response: `201 Created`, enrollment transitions to `submitted`.
+
+### 3. Student attempts a second submission without an intervening rejection
+
+```powershell
+$dupBody = @'
+{"proof_url":"https://certificates.example.test/casey-gda-duplicate"}
+'@
+try {
+  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/submit" `
+    -Headers @{ Authorization = "Bearer $TOKEN_A" } `
+    -ContentType "application/json" -Body $dupBody
+} catch {
+  $_.Exception.Response.StatusCode.value__
 }
 ```
 
-## Update progress
-
-Students can only update their own enrollment. Progress cannot decrease. A 100% update changes the enrollment to `pending_completion`; it does not mark the certification as verified.
-
-```http
-POST http://localhost:8080/api/enrollments/17/progress
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-Content-Type: application/json
-```
+Expected error response (`409 Conflict`):
 
 ```json
-{
-  "progress_percent": 65,
-  "current_module": "Final assessment",
-  "completed_modules": ["Introduction", "Core concepts"],
-  "note": "Completed the practice exam."
+{ "message": "Completion proof has already been submitted" }
+```
+
+### 4. Mentor approves the submitted enrollment
+
+```powershell
+$mentor = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" `
+  -ContentType "application/json" `
+  -Body '{"email":"morgan.mentor@example.test","password":"password"}'
+
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/verify" `
+  -Headers @{ Authorization = "Bearer $($mentor.token)" } `
+  -ContentType "application/json" `
+  -Body '{"action":"verify","remark":""}'
+```
+
+Expected response (`200 OK`): `verification.status = "approved"`, enrollment transitions to `verified`.
+
+### 5. Mentor attempts a second conflicting decision
+
+```powershell
+$conflictBody = @'
+{"action":"reject","remark":"Attempted conflicting decision"}
+'@
+try {
+  Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/certs/enrollments/1/verify" `
+    -Headers @{ Authorization = "Bearer $($mentor.token)" } `
+    -ContentType "application/json" -Body $conflictBody
+} catch {
+  $_.Exception.Response.StatusCode.value__
 }
 ```
 
-Each successful update is appended to the history:
-
-```http
-GET http://localhost:8080/api/enrollments/17/progress
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-```
-
-Students receive only their own history. Assigned mentors and admins may also read it. Records are chronological and include progress, current/completed modules, note, author, and timestamp.
-
-## Submit certification proof
-
-When progress is 100%, submit either a URL or a certificate reference. This implementation does not upload files.
-
-```http
-POST http://localhost:8080/api/enrollments/17/proof
-Authorization: Bearer <STUDENT_JWT_TOKEN>
-Content-Type: application/json
-```
+Expected error response (`409 Conflict`):
 
 ```json
-{
-  "proof_url": "https://certificates.example.com/verify/abc123",
-  "proof_reference": "CERT-2026-1234"
-}
+{ "message": "Enrollment is not in submitted state or verification was already decided" }
 ```
-
-At least one field is required. Submission creates a pending verification request and changes the enrollment status to `submitted`.
-
-## Review a verification
-
-Assigned mentors see only their mapped students' pending requests; admins see all pending requests.
-
-```http
-GET http://localhost:8080/api/verifications/pending
-Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
-```
-
-Retrieve a request and its submitted proof with `GET /api/verifications/:id`. The owning student, the assigned mentor, or an admin may retrieve it.
-
-An assigned mentor or admin can approve:
-
-```http
-POST http://localhost:8080/api/verifications/123/approve
-Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
-```
-
-Or reject with a mandatory reason:
-
-```http
-POST http://localhost:8080/api/verifications/123/reject
-Authorization: Bearer <MENTOR_OR_ADMIN_JWT_TOKEN>
-Content-Type: application/json
-```
-
-```json
-{
-  "reason": "The certificate name does not match the student's profile."
-}
-```
-
-Each decision records the reviewer and timestamp with the original proof. Rejected submissions remain in the audit history, and the student may submit new proof after correction. Repeated or conflicting decisions return `409 Conflict`. Only approval sets enrollment status to `verified` and completion status to `completed`.
-
-## Admin and mentor management (Stage 8)
-
-Every request below requires `Authorization: Bearer <JWT_TOKEN>`. Admin endpoints return `403 Forbidden` to students and mentors; mentor endpoints return `403 Forbidden` to students and admins.
-
-### Assign or reassign a mentor
-
-Only active accounts with matching `mentor` and `student` roles can be assigned. Reassignment ends the previous active row and inserts a new row so the full assignment history remains available.
-
-```http
-POST http://localhost:8080/api/admin/mentor-assignments
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-Content-Type: application/json
-```
-
-```json
-{
-  "mentor_id": 3,
-  "student_id": 5
-}
-```
-
-`GET /api/admin/mentor-assignments?page=1&page_size=20` lists active and ended assignments. `DELETE /api/admin/mentor-assignments/12` ends an active assignment; it never deletes the record. A duplicate active pair returns `409 Conflict`.
-
-### Mentor dashboard and assigned students
-
-```http
-GET http://localhost:8080/api/mentor/dashboard
-Authorization: Bearer <MENTOR_JWT_TOKEN>
-```
-
-The response includes assigned/active student counts, completed certifications, pending verifications, recent progress, and students needing attention. All statistics are calculated from current MySQL records.
-
-```http
-GET http://localhost:8080/api/mentor/students?page=1&page_size=20
-Authorization: Bearer <MENTOR_JWT_TOKEN>
-```
-
-```http
-GET http://localhost:8080/api/mentor/students/5
-Authorization: Bearer <MENTOR_JWT_TOKEN>
-```
-
-The student detail contains safe profile fields, active enrollments and their current progress, recent progress activity, and the student's proof/review history. Request progress history using `GET /api/enrollments/:enrollment_id/progress`; review a submitted proof using the Stage 7 verification endpoints. A mentor receives `404 Not Found` for a student without an active assignment.
-
-### Admin dashboard and user management
-
-```http
-GET http://localhost:8080/api/admin/dashboard
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-```
-
-The response contains total users, students, mentors, certifications, active enrollments, completed certifications, pending verification requests, and recent platform activity; counts come from MySQL queries.
-
-```http
-GET http://localhost:8080/api/admin/users?search=casey&role=student&page=1&page_size=20
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-```
-
-Search is case-insensitive according to the database collation. The optional role filter is `student`, `mentor`, or `admin`. User list/detail responses omit password hashes.
-
-```http
-GET http://localhost:8080/api/admin/users/5
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-```
-
-Activate or deactivate an account:
-
-```http
-PATCH http://localhost:8080/api/admin/users/5/status
-Authorization: Bearer <ADMIN_JWT_TOKEN>
-Content-Type: application/json
-```
-
-```json
-{
-  "status": 0
-}
-```
-
-Role changes use `PATCH /api/admin/users/:id/role` with `{"role":"mentor"}`. An admin cannot deactivate themself, change their own role, remove the last active admin, or change a user's role while that user has an active mentor assignment. Deactivated users' existing tokens stop working on their next request.
-
-### Manual role and reassignment checks
-
-1. Log in using the seeded admin `avery.admin@example.test` and mentor `morgan.mentor@example.test` accounts in a disposable local database.
-2. Assign mentor ID `3` to student ID `5`, list assignments, and verify an active assignment appears.
-3. Assign a different mentor to student `5`; verify the prior row has `active:false` and an end timestamp while the new row is active. Repeating the current assignment should return `409`.
-4. Log in as the mentor and load `/api/mentor/students/5`; then request a student without an assignment and verify `404`.
-5. Try admin routes with a student/mentor token and mentor routes with an admin token; verify `403`.
-6. Deactivate a test account, then retry with its existing token and verify `401`. Reactivate it and log in again.
-7. Compare dashboard totals with SQL counts from `users`, `certifications`, `certification_enrollments`, and pending `certification_verifications`; verify counts update after changing test records.
-
-Seed passwords are development-only and documented in the root README; use only a disposable database.

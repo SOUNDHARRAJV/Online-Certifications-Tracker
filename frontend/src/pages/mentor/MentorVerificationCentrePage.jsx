@@ -23,6 +23,9 @@ export function MentorVerificationCentrePage() {
   const [pendingItems, setPendingItems] = useState([]);
   const [historyItems, setHistoryItems] = useState([]);
   const [enrollmentDetails, setEnrollmentDetails] = useState({});
+  const [progressLogsByEnrollment, setProgressLogsByEnrollment] = useState({});
+  const [expandedLogsId, setExpandedLogsId] = useState(null);
+  const [loadingLogsId, setLoadingLogsId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -83,6 +86,27 @@ export function MentorVerificationCentrePage() {
       toast.error(getErrorMessage(err, 'Unable to approve verification.'));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const toggleProgressLogs = async (enrollmentId) => {
+    if (expandedLogsId === enrollmentId) {
+      setExpandedLogsId(null);
+      return;
+    }
+    setExpandedLogsId(enrollmentId);
+    if (progressLogsByEnrollment[enrollmentId]) return;
+    setLoadingLogsId(enrollmentId);
+    try {
+      const res = await enrollmentsApi.progressHistory(enrollmentId);
+      setProgressLogsByEnrollment((prev) => ({
+        ...prev,
+        [enrollmentId]: res.progress || [],
+      }));
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Unable to load enrollment progress logs.'));
+    } finally {
+      setLoadingLogsId(null);
     }
   };
 
@@ -185,6 +209,9 @@ export function MentorVerificationCentrePage() {
                     <div className="min-w-0 space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="warning">Pending Review</Badge>
+                        {enr && (
+                          <Badge variant="info">Progress: {enr.progress_percent}%</Badge>
+                        )}
                         <span className="text-xs text-slate-500">
                           Submitted {formatDateTime(item.submitted_at)}
                         </span>
@@ -221,7 +248,14 @@ export function MentorVerificationCentrePage() {
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => toggleProgressLogs(item.enrollment_id)}
+                      >
+                        {expandedLogsId === item.enrollment_id ? 'Hide Logs' : 'Progress Logs'}
+                      </Button>
                       <Button
                         variant="success"
                         onClick={() => setApproveTarget(item)}
@@ -240,6 +274,46 @@ export function MentorVerificationCentrePage() {
                       </Button>
                     </div>
                   </div>
+                  {expandedLogsId === item.enrollment_id && (
+                    <div className="mt-4 border-t border-slate-100 pt-3">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Progress History
+                      </h3>
+                      {loadingLogsId === item.enrollment_id ? (
+                        <div className="py-3">
+                          <Spinner size="sm" />
+                        </div>
+                      ) : (progressLogsByEnrollment[item.enrollment_id] || []).length === 0 ? (
+                        <p className="mt-1 text-xs text-slate-500">No progress logs recorded.</p>
+                      ) : (
+                        <ol className="mt-2 space-y-2">
+                          {(progressLogsByEnrollment[item.enrollment_id] || []).map((log) => (
+                            <li
+                              key={log.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                            >
+                              <div>
+                                <span className="font-semibold text-indigo-700">
+                                  {log.progress_percent}%
+                                </span>
+                                {log.current_module && (
+                                  <span className="ml-2 font-medium text-slate-800">
+                                    {log.current_module}
+                                  </span>
+                                )}
+                                {log.note && (
+                                  <span className="ml-2 text-slate-600">— {log.note}</span>
+                                )}
+                              </div>
+                              <span className="text-slate-400">
+                                {formatDateTime(log.created_at)}
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
+                  )}
                 </Card>
               );
             })}

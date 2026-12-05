@@ -18,8 +18,8 @@ Online Certifications Tracker replaces scattered spreadsheets with a role-based 
 
 - **Authentication & Security**: Bcrypt password hashing (8–72 bytes), HS256 JWTs (24-hour expiry), per-request MySQL active-status & role verification, per-IP rate limiting on login/registration, security headers, and strict CORS allowlisting.
 - **Certification Catalogue**: Search, category/provider/difficulty filtering, sorting, pagination, detailed view, and soft activation/deactivation.
-- **Concurrency-Safe Enrollments**: Database row locks (`FOR UPDATE`) and generated unique active-enrollment keys prevent duplicate active enrollments while allowing re-enrollment after withdrawal/cancellation.
-- **Transactional Progress & Audited Verification**: Progress updates update the enrollment and append immutable `certification_progress_logs` rows atomically. Reaching 100% transitions to `pending_completion`; proof submission transitions to `submitted`; only mentor/admin approval transitions to `verified` (`completed`).
+- **Concurrency-Safe Enrollments & Admin Assignment**: Database row locks (`FOR UPDATE`) and generated unique active-enrollment keys prevent duplicate active enrollments. Students self-enroll only in active, enrollment-open certifications; admins can assign active students to any active certification (including closed ones).
+- **Transactional Progress, Admin Override & Audited Verification**: Progress updates update the enrollment and append immutable `certification_progress_logs` rows atomically (`enrolled` → `in_progress` on the first `> 0%` update; further updates remain `in_progress`). Reaching 100% unlocks proof submission (`submitted`), and only mentor/admin approval transitions to `verified` (`completed`), while rejections return to `rejected` with a mandatory remark for resubmission. Admins can perform audited progress overrides with a mandatory reason.
 - **Mentor & Admin Dashboards**: Real-time MySQL-backed KPIs, student attention alerts, assignment history preservation, and full verification audit trails.
 
 ---
@@ -55,6 +55,7 @@ Backend layers follow clean separation of concerns:
 online-certifications-tracker/
 ├── backend/
 │   ├── cmd/server/main.go            # HTTP server, timeouts, graceful shutdown
+│   ├── database/                   # MySQL pool & optional TLS setup
 │   ├── internal/
 │   │   ├── config/                   # Environment config & validation
 │   │   ├── database/                 # MySQL pool & optional TLS setup
@@ -62,7 +63,7 @@ online-certifications-tracker/
 │   │   ├── middleware/               # Auth, RBAC, CORS, security headers, rate limiter
 │   │   ├── models/                   # Domain structs & JSON serialization
 │   │   ├── repositories/             # Parameterized MySQL queries & integration tests
-│   │   ├── routes/                   # Route group registration
+│   │   ├── routes/                   # Route registration + E2E MySQL integration tests
 │   │   └── services/                 # Business logic, validation, password/JWT
 │   ├── Dockerfile
 │   └── go.mod
@@ -84,8 +85,10 @@ online-certifications-tracker/
 │   ├── schema.sql                    # Full MySQL 8.0+ schema
 │   ├── seed.sql                      # Local development seed data
 │   ├── production_user.sql           # Least-privilege MySQL user template
-│   └── migrations/                   # Versioned incremental SQL migrations (001–005)
-├── docs/api-demos.md                 # HTTP request/response examples
+│   └── migrations/                   # Versioned incremental SQL migrations (001–006)
+├── docs/
+│   ├── api-demos.md                  # Executable Happy Path, IDOR & Conflict demos
+│   └── REQUIREMENT-COMPLIANCE.md     # IECC requirement traceability matrix
 ├── docker-compose.yml
 ├── .env.example
 └── .env.production.example
@@ -100,9 +103,9 @@ Core tables in `database/schema.sql`:
 - `users`: Accounts (`student`, `mentor`, `admin`), unique `email`, bcrypt `password_hash`, soft `status` (`1` active / `0` inactive).
 - `certifications`: Catalogue entries with `difficulty`, `hours`, JSON `skills`, `enrollment_open`, soft `status`.
 - `mentor_student_mapping`: Mentor-student pairings with `status`, `ended_at`, and generated `active_student_id` unique key enforcing at most one active mentor per student.
-- `certification_enrollments`: Enrollments with `progress_percent`, `current_module`, JSON `completed_modules`, `enrollment_status`, and generated `active_user_id` unique key preventing duplicate active enrollments.
-- `certification_progress_logs`: Immutable chronological progress audit trail written inside the same transaction as enrollment updates.
-- `certification_verifications`: Proof URL/reference submissions, `submission_status` (`pending`, `approved`, `rejected`), `reviewer_id`, `decided_at`, and mandatory `rejection_reason` on rejection.
+- `certification_enrollments`: Enrollments with `progress_percent` (`0`–`100`), `current_module`, JSON `completed_modules`, `enrollment_status` (`enrolled`, `in_progress`, `submitted`, `verified`, `rejected`), `proof_file` (latest submitted proof pointer), soft-delete `status` (`1` active / `0` inactive), and generated `active_user_id` unique key preventing duplicate active enrollments.
+- `certification_progress_logs`: Immutable chronological progress audit trail with `previous_progress`, `progress_percent`, `note`, and `created_by` written inside the same transaction as enrollment updates (including admin overrides).
+- `certification_verifications`: Authoritative proof URL/reference submission history, `submission_status` (`pending`, `approved`, `rejected`), `reviewer_id`, `decided_at`, and mandatory `rejection_reason` on rejection.
 
 ---
 
@@ -173,7 +176,7 @@ mysql --user=root --password --database=online_certifications_tracker --execute=
 
 ### Upgrading an older database
 
-Apply `database/migrations/001_certification_management.sql` through `005_legacy_verification_submissions.sql` in order. Do not apply migrations on a fresh `schema.sql` initialization.
+Apply `database/migrations/001_certification_management.sql` through `006_iecc_workflow_alignment.sql` in order. Do not apply migrations on a fresh `schema.sql` initialization.
 
 ### Production database hardening & backup
 
@@ -196,7 +199,26 @@ All local seed accounts in `database/seed.sql` use the development password `pas
 
 ## 11. API Documentation
 
-See [docs/api-demos.md](docs/api-demos.md) for full payload examples.
+See [docs/api-demos.md](docs/api-demos.md) for three executable PowerShell/HTTP demonstrations (Happy Path, IDOR Protection, and Illegal Transition / Double Submission).
+
+### Mandatory IECC API Routes
+
+| Method & Path | Access | Description |
+| --- | --- | --- |
+| `POST /api/certs` | Admin | Create certification |
+| `GET /api/certs` | Student (open+active) / Admin (all) | List certifications (`enrollment_open = 1, status = 1` for students; all for admins) |
+| `PUT /api/certs/:id` | Admin | Update certification fields / open or close enrollment |
+| `DELETE /api/certs/:id` | Admin | Soft-delete certification (`status = 0`) |
+| `POST /api/certs/:id/enroll` | Student or Admin | Student self-enroll (ID from JWT) or Admin assign (`{"user_id": <id>}`) |
+| `GET /api/certs/enrollments/mine` | Student | List student's active enrollments |
+| `GET /api/certs/enrollments/:id` | Owner / Assigned Mentor / Admin | Get enrollment details |
+| `PUT /api/certs/enrollments/:id/progress` | Student (owner) | Log non-decreasing progress (`> 0%` on first update) |
+| `POST /api/certs/enrollments/:id/submit` | Student (owner, at 100%) | Submit proof (`proof_url` or `proof_reference`) |
+| `GET /api/certs/enrollments/pending` | Mentor (assigned) / Admin | List pending verifications |
+| `POST /api/certs/enrollments/:id/verify` | Mentor (assigned) / Admin | Approve (`action: "verify"`) or reject (`action: "reject"`, mandatory `remark`) |
+| `GET /api/certs/enrollments/:id/logs` | Owner / Assigned Mentor / Admin | Chronological progress history |
+
+### Preserved & Management Routes
 
 | Method & Path | Access | Description |
 | --- | --- | --- |
@@ -206,7 +228,7 @@ See [docs/api-demos.md](docs/api-demos.md) for full payload examples.
 | `GET /api/auth/me` | Authenticated | Get current user profile |
 | `PATCH /api/auth/me` | Authenticated | Update current user's display name |
 | `POST /api/auth/change-password` | Authenticated | Verify current password and set a new password |
-| `GET /api/certifications` | Public / Admin (`inactive`) | List & filter certifications |
+| `GET /api/certifications` | Public/Student (`open+active`) / Admin | List & filter certifications |
 | `GET /api/certifications/:id` | Public / Admin (`inactive`) | Get certification details |
 | `POST /api/certifications` | Admin | Create certification |
 | `PUT /api/certifications/:id` | Admin | Update certification fields |
@@ -215,9 +237,8 @@ See [docs/api-demos.md](docs/api-demos.md) for full payload examples.
 | `GET /api/student/dashboard` | Student | Student KPI counts & recent activity |
 | `POST /api/enrollments` | Student | Enroll in active open certification |
 | `GET /api/enrollments/me` | Student | List active enrollments |
-| `GET /api/enrollments/history` | Student | List all enrollments including verified/withdrawn |
+| `GET /api/enrollments/history` | Student | List student's non-deleted enrollments |
 | `GET /api/enrollments/:id` | Student (owner) / Mentor (assigned) / Admin | Get enrollment details |
-| `PATCH /api/enrollments/:id/status` | Student (owner) | Transition to `in_progress`, `cancelled`, or `withdrawn` |
 | `POST /api/enrollments/:id/progress` | Student (owner) | Log non-decreasing progress update |
 | `GET /api/enrollments/:id/progress` | Student (owner) / Mentor (assigned) / Admin | Read chronological progress history |
 | `POST /api/enrollments/:id/proof` | Student (owner, at 100%) | Submit `proof_url` or `proof_reference` |
@@ -231,6 +252,8 @@ See [docs/api-demos.md](docs/api-demos.md) for full payload examples.
 | `GET /api/mentor/students` | Mentor | List assigned active students |
 | `GET /api/mentor/students/:id` | Mentor (assigned) | Get student enrollments, activity, and proof history |
 | `GET /api/admin/dashboard` | Admin | Platform-wide KPIs & recent activity |
+| `GET /api/admin/enrollments` | Admin | List active enrollments with student & certification details |
+| `PUT /api/admin/enrollments/:id/progress` | Admin | Audited progress override (requires `reason`, blocks `verified`/`submitted`) |
 | `GET /api/admin/users` | Admin | Search & filter users by role |
 | `GET /api/admin/users/:id` | Admin | Get user details |
 | `PATCH /api/admin/users/:id/status` | Admin | Activate (`1`) or deactivate (`0`) account |
@@ -255,10 +278,10 @@ See [docs/api-demos.md](docs/api-demos.md) for full payload examples.
 
 | Capability | Student | Mentor | Admin |
 | --- | --- | --- | --- |
-| Browse active catalogue & enroll | Yes | No | Catalogue only |
-| Update own progress & submit proof | Yes | No | No |
+| Browse open catalogue & self-enroll | Yes | No | Catalogue + Assign |
+| Update own progress & submit proof | Yes | No | Override (with reason) |
 | View assigned students & approve/reject proofs | No | Assigned only | All proofs |
-| Create/edit/deactivate certifications | No | No | Yes |
+| Create/edit/soft-delete certifications | No | No | Yes |
 | Manage users, roles, & mentor assignments | No | No | Yes |
 
 Frontend `ProtectedRoute` guards prevent unauthorized navigation, while Go middleware (`RequireRoles`) and service/repository ownership checks remain the authoritative security boundary.
@@ -282,7 +305,7 @@ Requires a running MySQL 8.0+ database configured in `backend/.env` with `databa
 ```powershell
 Set-Location backend
 $env:MYSQL_INTEGRATION = "1"
-go test ./internal/repositories -run 'TestMySQL' -v -count=1
+go test ./internal/repositories ./internal/routes -run 'TestMySQL' -v -count=1
 ```
 
 ### Frontend unit, component & build checks

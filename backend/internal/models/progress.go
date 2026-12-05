@@ -5,6 +5,7 @@ import "time"
 type ProgressRecord struct {
 	ID               uint64    `json:"id"`
 	EnrollmentID     uint64    `json:"enrollment_id"`
+	PreviousProgress *uint8    `json:"previous_progress,omitempty"`
 	ProgressPercent  uint8     `json:"progress_percent"`
 	EnrollmentStatus string    `json:"enrollment_status,omitempty"`
 	CurrentModule    string    `json:"current_module,omitempty"`

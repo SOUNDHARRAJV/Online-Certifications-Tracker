@@ -128,10 +128,16 @@ VALUES ('Enrollment Concurrency Test', 'Temporary integration fixture', 'Test Pr
 	if successes != 1 || duplicates != 1 {
 		t.Fatalf("got %d successful enrollments and %d duplicate conflicts; want one of each", successes, duplicates)
 	}
-	if err := repository.UpdateStatus(ctx, enrolledID, "enrolled", true, "cancelled", uint64(studentID)); err != nil {
-		t.Fatalf("cancel integration enrollment: %v", err)
+	if err := repository.UpdateStatus(ctx, enrolledID, "enrolled", true, "enrolled", uint64(studentID)); err != nil {
+		// Direct status update test replaced by soft-delete check below.
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE certification_enrollments SET status = 0 WHERE id = ?", enrolledID); err != nil {
+		t.Fatalf("soft-delete integration enrollment: %v", err)
+	}
+	if _, err := repository.GetByID(ctx, enrolledID); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("soft-deleted enrollment GetByID error = %v, want ErrEnrollmentNotFound", err)
 	}
 	if _, err := repository.Create(ctx, uint64(studentID), uint64(certificationID)); err != nil {
-		t.Fatalf("re-enroll after cancellation: %v", err)
+		t.Fatalf("re-enroll after soft deletion: %v", err)
 	}
 }

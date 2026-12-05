@@ -5,11 +5,14 @@ import "time"
 type Enrollment struct {
 	ID               uint64               `json:"id"`
 	StudentID        uint64               `json:"student_id"`
+	StudentName      string               `json:"student_name,omitempty"`
+	StudentEmail     string               `json:"student_email,omitempty"`
 	Certification    CertificationSummary `json:"certification"`
 	ProgressPercent  uint8                `json:"progress_percent"`
 	CurrentModule    string               `json:"current_module,omitempty"`
 	CompletedModules []string             `json:"completed_modules"`
 	EnrollmentStatus string               `json:"status"`
+	ProofFile        string               `json:"proof_file,omitempty"`
 	EnrollmentDate   time.Time            `json:"enrollment_date"`
 	CompletionStatus string               `json:"completion_status"`
 	Active           bool                 `json:"active"`

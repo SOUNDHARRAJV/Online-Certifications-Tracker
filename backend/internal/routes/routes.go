@@ -3,6 +3,7 @@ package routes
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -84,6 +85,8 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	admin.GET("/users/:id", managementHandler.GetUser)
 	admin.PATCH("/users/:id/status", managementHandler.SetUserStatus)
 	admin.PATCH("/users/:id/role", managementHandler.SetUserRole)
+	admin.GET("/enrollments", enrollmentHandler.AdminListEnrollments)
+	admin.PUT("/enrollments/:id/progress", progressVerificationHandler.AdminOverrideProgress)
 	admin.POST("/mentor-assignments", managementHandler.CreateAssignment)
 	admin.GET("/mentor-assignments", managementHandler.ListAssignments)
 	admin.DELETE("/mentor-assignments/:id", managementHandler.EndAssignment)
@@ -93,5 +96,124 @@ func Register(router *gin.Engine, db *sql.DB, cfg config.Config) error {
 	mentor.GET("/dashboard", managementHandler.MentorDashboard)
 	mentor.GET("/students", managementHandler.MentorStudents)
 	mentor.GET("/students/:id", managementHandler.MentorStudent)
+
+	registerCertAliases(api, authService, certificationHandler, enrollmentHandler, progressVerificationHandler)
 	return nil
+}
+
+func registerCertAliases(
+	api *gin.RouterGroup,
+	authService *services.AuthService,
+	certificationHandler *handlers.CertificationHandler,
+	enrollmentHandler *handlers.EnrollmentHandler,
+	progressVerificationHandler *handlers.ProgressVerificationHandler,
+) {
+	certsPublic := api.Group("/certs")
+	certsPublic.Use(middleware.OptionalAuthenticate(authService))
+	certsPublic.GET("", certificationHandler.ListCerts)
+	certsPublic.GET("/:id", certificationHandler.GetByID)
+
+	certsAdmin := api.Group("/certs")
+	certsAdmin.Use(middleware.Authenticate(authService), middleware.RequireRoles(models.RoleAdmin))
+	certsAdmin.POST("", certificationHandler.Create)
+	certsAdmin.PUT("/:id", certificationHandler.Update)
+	certsAdmin.DELETE("/:id", certificationHandler.Delete)
+
+	certsAuth := api.Group("/certs")
+	certsAuth.Use(middleware.Authenticate(authService))
+	certsAuth.POST("/:id/:sub", func(c *gin.Context) {
+		if c.Param("sub") != "enroll" {
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+			return
+		}
+		if !middleware.CheckRoles(c, models.RoleStudent, models.RoleAdmin) {
+			return
+		}
+		enrollmentHandler.EnrollForCert(c)
+	})
+	certsAuth.GET("/:id/:sub", func(c *gin.Context) {
+		if c.Param("id") != "enrollments" {
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+			return
+		}
+		switch c.Param("sub") {
+		case "mine":
+			if !middleware.CheckRoles(c, models.RoleStudent) {
+				return
+			}
+			enrollmentHandler.ListMe(c)
+		case "pending":
+			if !middleware.CheckRoles(c, models.RoleMentor, models.RoleAdmin) {
+				return
+			}
+			progressVerificationHandler.Pending(c)
+		default:
+			if !middleware.CheckRoles(c, models.RoleStudent, models.RoleMentor, models.RoleAdmin) {
+				return
+			}
+			withIDParam(c, c.Param("sub"), enrollmentHandler.GetByID)
+		}
+	})
+	certsAuth.PUT("/:id/:sub/:action", func(c *gin.Context) {
+		if c.Param("id") != "enrollments" {
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+			return
+		}
+		switch c.Param("action") {
+		case "progress":
+			if !middleware.CheckRoles(c, models.RoleStudent) {
+				return
+			}
+			withIDParam(c, c.Param("sub"), progressVerificationHandler.UpdateProgress)
+		case "override":
+			if !middleware.CheckRoles(c, models.RoleAdmin) {
+				return
+			}
+			withIDParam(c, c.Param("sub"), progressVerificationHandler.AdminOverrideProgress)
+		default:
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+		}
+	})
+	certsAuth.POST("/:id/:sub/:action", func(c *gin.Context) {
+		if c.Param("id") != "enrollments" {
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+			return
+		}
+		switch c.Param("action") {
+		case "submit":
+			if !middleware.CheckRoles(c, models.RoleStudent) {
+				return
+			}
+			withIDParam(c, c.Param("sub"), progressVerificationHandler.SubmitProof)
+		case "verify":
+			if !middleware.CheckRoles(c, models.RoleMentor, models.RoleAdmin) {
+				return
+			}
+			withIDParam(c, c.Param("sub"), progressVerificationHandler.VerifyEnrollment)
+		default:
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+		}
+	})
+	certsAuth.GET("/:id/:sub/:action", func(c *gin.Context) {
+		if c.Param("id") != "enrollments" || c.Param("action") != "logs" {
+			c.JSON(http.StatusNotFound, gin.H{"message": "Route not found"})
+			return
+		}
+		if !middleware.CheckRoles(c, models.RoleStudent, models.RoleMentor, models.RoleAdmin) {
+			return
+		}
+		withIDParam(c, c.Param("sub"), progressVerificationHandler.ProgressHistory)
+	})
+}
+
+func withIDParam(c *gin.Context, value string, next gin.HandlerFunc) {
+	for i := range c.Params {
+		if c.Params[i].Key == "id" {
+			c.Params[i].Value = value
+			next(c)
+			return
+		}
+	}
+	c.Params = append(c.Params, gin.Param{Key: "id", Value: value})
+	next(c)
 }

@@ -95,6 +95,10 @@ export function StudentEnrollmentDetailPage() {
       setProgressError('Progress percentage must be an integer between 0 and 100.');
       return;
     }
+    if (enrollment.status === 'enrolled' && numericProgress <= 0) {
+      setProgressError('Your first progress update must be greater than 0%.');
+      return;
+    }
     if (numericProgress < enrollment.progress_percent) {
       setProgressError(
         `Progress cannot decrease below your current ${enrollment.progress_percent}%.`,
@@ -176,11 +180,12 @@ export function StudentEnrollmentDetailPage() {
   const completionBadge = getEnrollmentStatusBadge(enrollment.completion_status);
   const canUpdateProgress =
     enrollment.active &&
-    !['verified', 'submitted', 'cancelled', 'withdrawn'].includes(enrollment.status);
+    !['verified', 'submitted'].includes(enrollment.status);
   const canSubmitProof =
     enrollment.active &&
     enrollment.progress_percent === 100 &&
-    (enrollment.status === 'pending_completion' || enrollment.status === 'rejected');
+    (enrollment.status === 'in_progress' || enrollment.status === 'rejected');
+  const latestRejected = verifications.find((v) => v.status === 'rejected');
 
   return (
     <div className="space-y-6">
@@ -211,6 +216,11 @@ export function StudentEnrollmentDetailPage() {
           value={enrollment.progress_percent}
           label={`Overall Progress${enrollment.current_module ? ` — Current: ${enrollment.current_module}` : ''}`}
         />
+        {enrollment.status === 'rejected' && latestRejected?.rejection_reason && (
+          <Alert variant="error" className="mt-4" title="Verification Rejected — Action Required">
+            {latestRejected.rejection_reason}
+          </Alert>
+        )}
         {(enrollment.completed_modules || []).length > 0 && (
           <div className="mt-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -472,7 +482,9 @@ export function StudentEnrollmentDetailPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <Badge variant={entry.progress_percent === 100 ? 'success' : 'info'}>
-                        {entry.progress_percent}%
+                        {entry.previous_progress !== undefined && entry.previous_progress !== null
+                          ? `${entry.previous_progress}% → ${entry.progress_percent}%`
+                          : `${entry.progress_percent}%`}
                       </Badge>
                       {entry.current_module && (
                         <span className="font-semibold text-slate-900">

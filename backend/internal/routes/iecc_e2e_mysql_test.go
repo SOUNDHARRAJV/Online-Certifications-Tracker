@@ -1,0 +1,377 @@
+package routes_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"online-certifications-tracker/backend/internal/config"
+	"online-certifications-tracker/backend/internal/database"
+	"online-certifications-tracker/backend/internal/routes"
+)
+
+func TestMySQLIECCEndToEndCompliance(t *testing.T) {
+	if os.Getenv("MYSQL_INTEGRATION") != "1" {
+		t.Skip("set MYSQL_INTEGRATION=1 to run the full MySQL E2E compliance suite")
+	}
+
+	_, testFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("locate test file")
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(filepath.Clean(filepath.Join(filepath.Dir(testFile), "..", ".."))); err != nil {
+		t.Fatalf("chdir backend: %v", err)
+	}
+	defer func() { _ = os.Chdir(wd) }()
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	db, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatalf("connect mysql: %v", err)
+	}
+	defer db.Close()
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	if err := routes.Register(router, db, cfg); err != nil {
+		t.Fatalf("register routes: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	// 1. Verify all seed accounts log in with documented development password "password".
+	adminToken := loginAs(t, router, "avery.admin@example.test", "password")
+	morganToken := loginAs(t, router, "morgan.mentor@example.test", "password") // assigned to Casey (5) and Taylor (6)
+	rileyToken := loginAs(t, router, "riley.mentor@example.test", "password")   // assigned to Quinn (7)
+	caseyToken := loginAs(t, router, "casey.student@example.test", "password")
+	taylorToken := loginAs(t, router, "taylor.student@example.test", "password")
+
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	suffix := hex.EncodeToString(buf)
+
+	var createdCertID, closedCertID, softDelCertID uint64
+	var enrollmentIDs []uint64
+	defer func() {
+		for _, eid := range enrollmentIDs {
+			_, _ = db.ExecContext(ctx, "DELETE FROM certification_verifications WHERE enrollment_id = ?", eid)
+			_, _ = db.ExecContext(ctx, "DELETE FROM certification_progress_logs WHERE enrollment_id = ?", eid)
+			_, _ = db.ExecContext(ctx, "DELETE FROM certification_enrollments WHERE id = ?", eid)
+		}
+		for _, cid := range []uint64{createdCertID, closedCertID, softDelCertID} {
+			if cid > 0 {
+				_, _ = db.ExecContext(ctx, "DELETE FROM certifications WHERE id = ?", cid)
+			}
+		}
+	}()
+
+	// 2. GET /api/certs: student sees only active+open, admin sees all (including inactive #9 and closed #8).
+	studentCertsRes := doJSON(t, router, http.MethodGet, "/api/certs?page_size=100", "", caseyToken)
+	if studentCertsRes.Code != http.StatusOK {
+		t.Fatalf("student GET /api/certs = %d, body=%s", studentCertsRes.Code, studentCertsRes.Body.String())
+	}
+	var studentCertList struct {
+		Certifications []struct {
+			ID             uint64 `json:"id"`
+			Status         uint8  `json:"status"`
+			EnrollmentOpen uint8  `json:"enrollment_open"`
+		} `json:"certifications"`
+	}
+	mustDecode(t, studentCertsRes.Body.Bytes(), &studentCertList)
+	for _, c := range studentCertList.Certifications {
+		if c.Status != 1 || c.EnrollmentOpen != 1 {
+			t.Fatalf("student saw non-open or inactive certification: %+v", c)
+		}
+	}
+
+	adminCertsRes := doJSON(t, router, http.MethodGet, "/api/certs?page_size=100", "", adminToken)
+	if adminCertsRes.Code != http.StatusOK {
+		t.Fatalf("admin GET /api/certs = %d", adminCertsRes.Code)
+	}
+	var adminCertList struct {
+		Certifications []struct {
+			ID     uint64 `json:"id"`
+			Status uint8  `json:"status"`
+		} `json:"certifications"`
+	}
+	mustDecode(t, adminCertsRes.Body.Bytes(), &adminCertList)
+	hasInactive := false
+	for _, c := range adminCertList.Certifications {
+		if c.Status == 0 {
+			hasInactive = true
+			break
+		}
+	}
+	if !hasInactive {
+		t.Fatal("admin GET /api/certs did not include inactive seed certification")
+	}
+
+	// 3. Admin creates an active open cert, a closed active cert, and soft-deletes a third cert.
+	createRes := doJSON(t, router, http.MethodPost, "/api/certs", `{
+		"title":"E2E Go Security `+suffix+`",
+		"description":"End-to-end test certification",
+		"provider":"IECC",
+		"category":"Backend",
+		"difficulty":"intermediate",
+		"duration":15,
+		"skills":["Go","MySQL"],
+		"enrollment_open":1,
+		"status":1
+	}`, adminToken)
+	if createRes.Code != http.StatusCreated {
+		t.Fatalf("create cert = %d, body=%s", createRes.Code, createRes.Body.String())
+	}
+	var certResp struct {
+		Certification struct {
+			ID uint64 `json:"id"`
+		} `json:"certification"`
+	}
+	mustDecode(t, createRes.Body.Bytes(), &certResp)
+	createdCertID = certResp.Certification.ID
+
+	closedRes := doJSON(t, router, http.MethodPost, "/api/certs", `{
+		"title":"E2E Closed Cert `+suffix+`",
+		"description":"Closed to self-enroll",
+		"provider":"IECC",
+		"category":"Security",
+		"difficulty":"advanced",
+		"duration":20,
+		"skills":["AppSec"],
+		"enrollment_open":0,
+		"status":1
+	}`, adminToken)
+	if closedRes.Code != http.StatusCreated {
+		t.Fatalf("create closed cert = %d, body=%s", closedRes.Code, closedRes.Body.String())
+	}
+	mustDecode(t, closedRes.Body.Bytes(), &certResp)
+	closedCertID = certResp.Certification.ID
+
+	delTargetRes := doJSON(t, router, http.MethodPost, "/api/certs", `{
+		"title":"E2E Deleted Cert `+suffix+`",
+		"description":"Will be soft-deleted",
+		"provider":"IECC",
+		"category":"Systems",
+		"difficulty":"beginner",
+		"duration":5,
+		"skills":["CLI"],
+		"enrollment_open":1,
+		"status":1
+	}`, adminToken)
+	mustDecode(t, delTargetRes.Body.Bytes(), &certResp)
+	softDelCertID = certResp.Certification.ID
+	if res := doJSON(t, router, http.MethodDelete, "/api/certs/"+u64(softDelCertID), "", adminToken); res.Code != http.StatusOK {
+		t.Fatalf("soft-delete cert = %d, body=%s", res.Code, res.Body.String())
+	}
+	// Soft-deleted cert rejects student & admin enrollments (404).
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(softDelCertID)+"/enroll", `{}`, caseyToken); res.Code != http.StatusNotFound {
+		t.Fatalf("student enroll soft-deleted cert = %d, want 404", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(softDelCertID)+"/enroll", `{"user_id":5}`, adminToken); res.Code != http.StatusNotFound {
+		t.Fatalf("admin assign soft-deleted cert = %d, want 404", res.Code)
+	}
+
+	// 4. Student self-enrollment + duplicate + closed check + ignores user_id.
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(closedCertID)+"/enroll", `{}`, caseyToken); res.Code != http.StatusNotFound {
+		t.Fatalf("student self-enroll closed cert = %d, want 404", res.Code)
+	}
+	enrollRes := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(createdCertID)+"/enroll", `{"user_id":6}`, caseyToken)
+	if enrollRes.Code != http.StatusCreated {
+		t.Fatalf("student enroll = %d, body=%s", enrollRes.Code, enrollRes.Body.String())
+	}
+	var enrResp struct {
+		Enrollment struct {
+			ID        uint64 `json:"id"`
+			StudentID uint64 `json:"student_id"`
+			Status    string `json:"status"`
+			Progress  uint8  `json:"progress_percent"`
+		} `json:"enrollment"`
+	}
+	mustDecode(t, enrollRes.Body.Bytes(), &enrResp)
+	if enrResp.Enrollment.StudentID != 5 || enrResp.Enrollment.Status != "enrolled" || enrResp.Enrollment.Progress != 0 {
+		t.Fatalf("unexpected initial enrollment: %+v", enrResp.Enrollment)
+	}
+	enrollmentID := enrResp.Enrollment.ID
+	enrollmentIDs = append(enrollmentIDs, enrollmentID)
+
+	if dup := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(createdCertID)+"/enroll", `{}`, caseyToken); dup.Code != http.StatusConflict {
+		t.Fatalf("duplicate enroll = %d, want 409", dup.Code)
+	}
+
+	// 5. Admin assignment on closed cert -> 201, rejects mentor user_id -> 400, missing user -> 404.
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(closedCertID)+"/enroll", `{"user_id":3}`, adminToken); res.Code != http.StatusBadRequest {
+		t.Fatalf("admin assign mentor = %d, want 400", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(closedCertID)+"/enroll", `{"user_id":999999}`, adminToken); res.Code != http.StatusNotFound {
+		t.Fatalf("admin assign missing user = %d, want 404", res.Code)
+	}
+	assignRes := doJSON(t, router, http.MethodPost, "/api/certs/"+u64(closedCertID)+"/enroll", `{"user_id":6}`, adminToken)
+	if assignRes.Code != http.StatusCreated {
+		t.Fatalf("admin assign closed cert = %d, body=%s", assignRes.Code, assignRes.Body.String())
+	}
+	var assignedEnr struct {
+		Enrollment struct {
+			ID uint64 `json:"id"`
+		} `json:"enrollment"`
+	}
+	mustDecode(t, assignRes.Body.Bytes(), &assignedEnr)
+	enrollmentIDs = append(enrollmentIDs, assignedEnr.Enrollment.ID)
+
+	// 6. Student cannot set status directly.
+	if res := doJSON(t, router, http.MethodPatch, "/api/enrollments/"+u64(enrollmentID)+"/status", `{"status":"in_progress"}`, caseyToken); res.Code != http.StatusForbidden {
+		t.Fatalf("direct student status set = %d, want 403", res.Code)
+	}
+
+	// 7. Progress tracking rules: 0% first update rejected (400), 20% -> in_progress, 10% -> 409, 100% -> in_progress.
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":0,"current_module":"Start"}`, caseyToken); res.Code != http.StatusBadRequest {
+		t.Fatalf("first 0%% update = %d, want 400; body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":20,"current_module":"M1","note":"Started"}`, caseyToken); res.Code != http.StatusCreated {
+		t.Fatalf("20%% update = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":10}`, caseyToken); res.Code != http.StatusConflict {
+		t.Fatalf("decrease update = %d, want 409", res.Code)
+	}
+	// Submit before 100% -> 409
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/submit", `{"proof_url":"https://cert.example/early"}`, caseyToken); res.Code != http.StatusConflict {
+		t.Fatalf("early submit = %d, want 409", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":100,"current_module":"M5","note":"Done"}`, caseyToken); res.Code != http.StatusCreated {
+		t.Fatalf("100%% update = %d, body=%s", res.Code, res.Body.String())
+	}
+
+	// 8. Admin override: mentor forbidden (403), admin decreases 100 -> 50 with reason, then restores 100.
+	if res := doJSON(t, router, http.MethodPut, "/api/admin/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":50,"reason":"Mentor try"}`, morganToken); res.Code != http.StatusForbidden {
+		t.Fatalf("mentor admin-override = %d, want 403", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/admin/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":50,"reason":"Audit rollback"}`, adminToken); res.Code != http.StatusOK {
+		t.Fatalf("admin override down = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/admin/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":100,"reason":"Audit restore"}`, adminToken); res.Code != http.StatusOK {
+		t.Fatalf("admin override restore = %d, body=%s", res.Code, res.Body.String())
+	}
+
+	// 9. IDOR protection: Taylor cannot read/update Casey's enrollment; Riley (unassigned mentor) cannot read/verify Casey's enrollment.
+	if res := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/"+u64(enrollmentID), "", taylorToken); res.Code != http.StatusForbidden {
+		t.Fatalf("cross-student read = %d, want 403", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":100}`, taylorToken); res.Code != http.StatusForbidden {
+		t.Fatalf("cross-student write = %d, want 403", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/"+u64(enrollmentID)+"/logs", "", rileyToken); res.Code != http.StatusForbidden {
+		t.Fatalf("unassigned mentor logs = %d, want 403", res.Code)
+	}
+
+	// 10. Submit proof -> double submit 409 -> reject (empty remark 400, valid remark 200) -> resubmit -> approve -> double verify 409 -> verified read-only 409.
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/submit", `{"proof_url":"https://cert.example/`+suffix+`"}`, caseyToken); res.Code != http.StatusCreated {
+		t.Fatalf("submit proof = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/submit", `{"proof_url":"https://cert.example/dup"}`, caseyToken); res.Code != http.StatusConflict {
+		t.Fatalf("double submit = %d, want 409", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/verify", `{"action":"verify"}`, rileyToken); res.Code != http.StatusForbidden {
+		t.Fatalf("unassigned mentor verify = %d, want 403", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/verify", `{"action":"reject","remark":""}`, morganToken); res.Code != http.StatusBadRequest {
+		t.Fatalf("reject empty remark = %d, want 400", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/verify", `{"action":"reject","remark":"Upload official credential ID"}`, morganToken); res.Code != http.StatusOK {
+		t.Fatalf("reject = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/submit", `{"proof_reference":"CRED-`+suffix+`"}`, caseyToken); res.Code != http.StatusCreated {
+		t.Fatalf("resubmit = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/verify", `{"action":"verify","remark":""}`, morganToken); res.Code != http.StatusOK {
+		t.Fatalf("verify approve = %d, body=%s", res.Code, res.Body.String())
+	}
+	if res := doJSON(t, router, http.MethodPost, "/api/certs/enrollments/"+u64(enrollmentID)+"/verify", `{"action":"reject","remark":"Too late"}`, morganToken); res.Code != http.StatusConflict {
+		t.Fatalf("double verify = %d, want 409", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/certs/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":100}`, caseyToken); res.Code != http.StatusConflict {
+		t.Fatalf("verified student progress write = %d, want 409", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodPut, "/api/admin/enrollments/"+u64(enrollmentID)+"/progress", `{"progress_percent":90,"reason":"Break check"}`, adminToken); res.Code != http.StatusConflict {
+		t.Fatalf("verified admin override = %d, want 409", res.Code)
+	}
+
+	// 11. Soft-deleted enrollment must never leak from any endpoint.
+	if _, err := db.ExecContext(ctx, "UPDATE certification_enrollments SET status = 0 WHERE id = ?", enrollmentID); err != nil {
+		t.Fatalf("soft-delete enrollment: %v", err)
+	}
+	if res := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/"+u64(enrollmentID), "", caseyToken); res.Code != http.StatusNotFound {
+		t.Fatalf("soft-deleted enrollment detail = %d, want 404", res.Code)
+	}
+	if res := doJSON(t, router, http.MethodGet, "/api/certs/enrollments/"+u64(enrollmentID)+"/logs", "", adminToken); res.Code != http.StatusNotFound {
+		t.Fatalf("soft-deleted enrollment logs = %d, want 404", res.Code)
+	}
+
+	// 12. Invalid / zero / non-numeric IDs return 400.
+	for _, bad := range []string{"/api/certs/enrollments/0", "/api/certs/enrollments/abc", "/api/certs/enrollments/0/logs", "/api/certs/enrollments/abc/logs"} {
+		if res := doJSON(t, router, http.MethodGet, bad, "", adminToken); res.Code != http.StatusBadRequest {
+			t.Fatalf("GET %s = %d, want 400", bad, res.Code)
+		}
+	}
+}
+
+func loginAs(t *testing.T, router *gin.Engine, email, password string) string {
+	t.Helper()
+	payload, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	res := doJSON(t, router, http.MethodPost, "/api/auth/login", string(payload), "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("login %s failed: %d %s", email, res.Code, res.Body.String())
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	mustDecode(t, res.Body.Bytes(), &out)
+	if out.Token == "" {
+		t.Fatalf("empty token for %s", email)
+	}
+	return out.Token
+}
+
+func doJSON(t *testing.T, router *gin.Engine, method, path, body, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func mustDecode(t *testing.T, raw []byte, dst any) {
+	t.Helper()
+	if err := json.Unmarshal(raw, dst); err != nil {
+		t.Fatalf("decode JSON %s: %v", string(raw), err)
+	}
+}
+
+func u64(v uint64) string {
+	return strconv.FormatUint(v, 10)
+}

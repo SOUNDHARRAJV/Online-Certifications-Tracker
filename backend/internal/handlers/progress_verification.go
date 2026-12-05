@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -31,6 +32,19 @@ type progressUpdateRequest struct {
 type proofSubmissionRequest struct {
 	ProofURL       string `json:"proof_url"`
 	ProofReference string `json:"proof_reference"`
+	ProofFile      string `json:"proof_file"`
+}
+
+type adminOverrideRequest struct {
+	ProgressPercent  *uint8   `json:"progress_percent"`
+	CurrentModule    string   `json:"current_module"`
+	CompletedModules []string `json:"completed_modules"`
+	Reason           string   `json:"reason"`
+}
+
+type verifyEnrollmentRequest struct {
+	Action string `json:"action"`
+	Remark string `json:"remark"`
 }
 
 type rejectionRequest struct {
@@ -55,6 +69,8 @@ func (h *ProgressVerificationHandler) UpdateProgress(c *gin.Context) {
 	switch {
 	case errors.Is(err, services.ErrInvalidProgress):
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid progress fields"})
+	case errors.Is(err, repositories.ErrFirstProgressZero):
+		c.JSON(http.StatusBadRequest, gin.H{"message": "First progress update must be greater than 0%"})
 	case errors.Is(err, repositories.ErrEnrollmentNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
 	case errors.Is(err, services.ErrEnrollmentForbidden):
@@ -68,6 +84,38 @@ func (h *ProgressVerificationHandler) UpdateProgress(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
 	default:
 		c.JSON(http.StatusCreated, gin.H{"progress": record})
+	}
+}
+
+func (h *ProgressVerificationHandler) AdminOverrideProgress(c *gin.Context) {
+	enrollmentID, ok := enrollmentID(c)
+	if !ok {
+		return
+	}
+	var request adminOverrideRequest
+	if err := c.ShouldBindJSON(&request); err != nil || request.ProgressPercent == nil || strings.TrimSpace(request.Reason) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "progress_percent and non-empty reason are required"})
+		return
+	}
+	identity, _ := middleware.CurrentIdentity(c)
+	record, err := h.service.AdminOverrideProgress(
+		c.Request.Context(), enrollmentID, identity.UserID, identity.Role,
+		*request.ProgressPercent, request.CurrentModule, request.CompletedModules, request.Reason,
+	)
+	switch {
+	case errors.Is(err, services.ErrInvalidProgress):
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid progress override fields"})
+	case errors.Is(err, repositories.ErrEnrollmentNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
+	case errors.Is(err, services.ErrEnrollmentForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+	case errors.Is(err, repositories.ErrProgressUpdateConflict):
+		c.JSON(http.StatusConflict, gin.H{"message": "Verified or submitted enrollments cannot be overridden"})
+	case err != nil:
+		log.Printf("admin override progress failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"progress": record})
 	}
 }
 
@@ -101,10 +149,20 @@ func (h *ProgressVerificationHandler) SubmitProof(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid proof submission"})
 		return
 	}
+	proofURL := strings.TrimSpace(request.ProofURL)
+	proofRef := strings.TrimSpace(request.ProofReference)
+	if proofURL == "" && proofRef == "" {
+		proofFile := strings.TrimSpace(request.ProofFile)
+		if strings.HasPrefix(proofFile, "http://") || strings.HasPrefix(proofFile, "https://") {
+			proofURL = proofFile
+		} else if proofFile != "" {
+			proofRef = proofFile
+		}
+	}
 	identity, _ := middleware.CurrentIdentity(c)
 	verification, err := h.service.SubmitProof(
 		c.Request.Context(), enrollmentID, identity.UserID, identity.Role,
-		request.ProofURL, request.ProofReference,
+		proofURL, proofRef,
 	)
 	switch {
 	case errors.Is(err, services.ErrInvalidProof):
@@ -113,6 +171,8 @@ func (h *ProgressVerificationHandler) SubmitProof(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
 	case errors.Is(err, services.ErrEnrollmentForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+	case errors.Is(err, repositories.ErrAlreadySubmitted):
+		c.JSON(http.StatusConflict, gin.H{"message": "Completion proof has already been submitted"})
 	case errors.Is(err, repositories.ErrProofNotReady):
 		c.JSON(http.StatusConflict, gin.H{"message": "Enrollment must be at 100% and awaiting proof"})
 	case err != nil:
@@ -187,6 +247,38 @@ func (h *ProgressVerificationHandler) History(c *gin.Context) {
 
 func (h *ProgressVerificationHandler) Approve(c *gin.Context) {
 	h.decide(c, true)
+}
+
+func (h *ProgressVerificationHandler) VerifyEnrollment(c *gin.Context) {
+	enrollmentID, ok := enrollmentID(c)
+	if !ok {
+		return
+	}
+	var request verifyEnrollmentRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Invalid verification request body"})
+		return
+	}
+	identity, _ := middleware.CurrentIdentity(c)
+	verification, err := h.service.DecideByEnrollment(
+		c.Request.Context(), enrollmentID, identity.UserID, identity.Role,
+		request.Action, request.Remark,
+	)
+	switch {
+	case errors.Is(err, services.ErrInvalidVerification):
+		c.JSON(http.StatusBadRequest, gin.H{"message": "action must be verify or reject, and reject requires a non-empty remark"})
+	case errors.Is(err, repositories.ErrEnrollmentNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"message": "Enrollment not found"})
+	case errors.Is(err, services.ErrEnrollmentForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+	case errors.Is(err, repositories.ErrVerificationConflict):
+		c.JSON(http.StatusConflict, gin.H{"message": "Enrollment is not in submitted state or verification was already decided"})
+	case err != nil:
+		log.Printf("verify enrollment failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"message": "Internal server error"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"verification": verification})
+	}
 }
 
 func (h *ProgressVerificationHandler) Reject(c *gin.Context) {

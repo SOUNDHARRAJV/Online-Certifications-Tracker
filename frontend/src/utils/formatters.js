@@ -74,18 +74,13 @@ export function getEnrollmentStatusBadge(status) {
     case 'submitted':
     case 'pending':
     case 'pending_verification':
-      return { label: status === 'pending' ? 'Pending Review' : 'Pending Verification', variant: 'warning' };
-    case 'pending_completion':
-      return { label: 'Ready for Proof', variant: 'indigo' };
+      return { label: status === 'pending' ? 'Pending Review' : 'Submitted', variant: 'warning' };
     case 'in_progress':
       return { label: 'In Progress', variant: 'info' };
     case 'enrolled':
       return { label: 'Enrolled', variant: 'neutral' };
     case 'rejected':
       return { label: 'Rejected', variant: 'danger' };
-    case 'cancelled':
-    case 'withdrawn':
-      return { label: status === 'cancelled' ? 'Cancelled' : 'Withdrawn', variant: 'muted' };
     default:
       return { label: status || 'Unknown', variant: 'neutral' };
   }

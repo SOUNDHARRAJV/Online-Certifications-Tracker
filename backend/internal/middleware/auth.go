@@ -67,29 +67,45 @@ func OptionalAuthenticate(auth *services.AuthService) gin.HandlerFunc {
 }
 
 func RequireRoles(roles ...models.UserRole) gin.HandlerFunc {
+	allowed := roleSet(roles...)
+
+	return func(c *gin.Context) {
+		if !checkRoleSet(c, allowed) {
+			return
+		}
+		c.Next()
+	}
+}
+
+func CheckRoles(c *gin.Context, roles ...models.UserRole) bool {
+	return checkRoleSet(c, roleSet(roles...))
+}
+
+func roleSet(roles ...models.UserRole) map[models.UserRole]struct{} {
 	allowed := make(map[models.UserRole]struct{}, len(roles))
 	for _, role := range roles {
 		if models.IsValidRole(role) {
 			allowed[role] = struct{}{}
 		}
 	}
+	return allowed
+}
 
-	return func(c *gin.Context) {
-		identity, ok := CurrentIdentity(c)
-		if !ok {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "Authentication required"})
-			return
-		}
-		if !models.IsValidRole(identity.Role) {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
-			return
-		}
-		if _, ok := allowed[identity.Role]; !ok {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
-			return
-		}
-		c.Next()
+func checkRoleSet(c *gin.Context, allowed map[models.UserRole]struct{}) bool {
+	identity, ok := CurrentIdentity(c)
+	if !ok {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "Authentication required"})
+		return false
 	}
+	if !models.IsValidRole(identity.Role) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+		return false
+	}
+	if _, ok := allowed[identity.Role]; !ok {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"message": "Insufficient permissions"})
+		return false
+	}
+	return true
 }
 
 func CurrentIdentity(c *gin.Context) (Identity, bool) {

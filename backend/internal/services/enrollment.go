@@ -11,11 +11,14 @@ var (
 	ErrInvalidEnrollmentInput  = errors.New("invalid enrollment input")
 	ErrEnrollmentForbidden     = errors.New("enrollment access forbidden")
 	ErrInvalidStatusTransition = errors.New("invalid enrollment status transition")
+	ErrDirectStatusForbidden   = errors.New("enrollment status is controlled by server workflow actions")
 )
 
 type EnrollmentStore interface {
 	Create(context.Context, uint64, uint64) (*models.Enrollment, error)
+	AdminAssign(context.Context, uint64, uint64) (*models.Enrollment, error)
 	ListByStudent(context.Context, uint64, bool, int, int64) ([]models.Enrollment, int64, error)
+	ListAllActive(context.Context, uint64, string, int, int64) ([]models.Enrollment, int64, error)
 	GetByID(context.Context, uint64) (*models.Enrollment, error)
 	IsMentorAssigned(context.Context, uint64, uint64) (bool, error)
 	UpdateStatus(context.Context, uint64, string, bool, string, uint64) error
@@ -42,6 +45,29 @@ func (s *EnrollmentService) Enroll(ctx context.Context, studentID, certification
 		return nil, ErrInvalidEnrollmentInput
 	}
 	return s.enrollments.Create(ctx, studentID, certificationID)
+}
+
+func (s *EnrollmentService) AdminAssign(ctx context.Context, studentID, certificationID uint64) (*models.Enrollment, error) {
+	if studentID == 0 || certificationID == 0 {
+		return nil, ErrInvalidEnrollmentInput
+	}
+	return s.enrollments.AdminAssign(ctx, studentID, certificationID)
+}
+
+func (s *EnrollmentService) ListAllActive(
+	ctx context.Context,
+	studentID uint64,
+	enrollmentStatus string,
+	page int64,
+	pageSize int,
+) (*EnrollmentPage, error) {
+	enrollments, total, err := s.enrollments.ListAllActive(
+		ctx, studentID, enrollmentStatus, pageSize, (page-1)*int64(pageSize),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &EnrollmentPage{Enrollments: enrollments, Page: page, PageSize: pageSize, Total: total}, nil
 }
 
 func (s *EnrollmentService) List(
@@ -102,45 +128,17 @@ func (s *EnrollmentService) ChangeStatus(
 	ctx context.Context,
 	id, actorID uint64,
 	role models.UserRole,
-	target string,
+	_ string,
 ) (*models.Enrollment, error) {
 	enrollment, err := s.enrollments.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	switch role {
-	case models.RoleStudent:
+	if role == models.RoleStudent {
 		if enrollment.StudentID != actorID {
 			return nil, ErrEnrollmentForbidden
 		}
-		if !studentTransitionAllowed(enrollment, target) {
-			return nil, ErrInvalidStatusTransition
-		}
-	default:
-		return nil, ErrInvalidStatusTransition
+		return nil, ErrDirectStatusForbidden
 	}
-
-	if err := s.enrollments.UpdateStatus(
-		ctx,
-		id,
-		enrollment.EnrollmentStatus,
-		enrollment.Active,
-		target,
-		actorID,
-	); err != nil {
-		return nil, err
-	}
-	return s.enrollments.GetByID(ctx, id)
-}
-
-func studentTransitionAllowed(enrollment *models.Enrollment, target string) bool {
-	switch target {
-	case "in_progress":
-		return enrollment.Active && enrollment.EnrollmentStatus == "enrolled"
-	case "cancelled", "withdrawn":
-		return enrollment.Active &&
-			(enrollment.EnrollmentStatus == "enrolled" || enrollment.EnrollmentStatus == "in_progress")
-	default:
-		return false
-	}
+	return nil, ErrInvalidStatusTransition
 }

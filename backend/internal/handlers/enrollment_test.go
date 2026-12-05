@@ -38,7 +38,7 @@ func enrollmentRows(id, studentID, certificationID uint64, status string, active
 }
 
 func expectEnrollmentByID(mock sqlmock.Sqlmock, id uint64, rows *sqlmock.Rows) {
-	mock.ExpectQuery(regexp.QuoteMeta(enrollmentSelectForTest + " WHERE certification_enrollments.id = ?")).
+	mock.ExpectQuery(regexp.QuoteMeta(enrollmentSelectForTest + " WHERE certification_enrollments.id = ? AND certification_enrollments.status = 1")).
 		WithArgs(id).
 		WillReturnRows(rows)
 }
@@ -183,12 +183,12 @@ SELECT EXISTS(
 
 func TestEnrollmentHistoryIsPaginatedAndScopedToAuthenticatedStudent(t *testing.T) {
 	db, mock := authTestDB(t)
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ?")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM certification_enrollments WHERE user_id = ? AND certification_enrollments.status = 1")).
 		WithArgs(uint64(2)).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(7))
 	listQuery := enrollmentSelectForTest +
-		" WHERE user_id = ? ORDER BY certification_enrollments.created_at DESC, certification_enrollments.id DESC LIMIT ? OFFSET ?"
-	historyRows := enrollmentRows(17, 2, 42, "cancelled", 0, 0, nil).
+		" WHERE user_id = ? AND certification_enrollments.status = 1 ORDER BY certification_enrollments.created_at DESC, certification_enrollments.id DESC LIMIT ? OFFSET ?"
+	historyRows := enrollmentRows(17, 2, 42, "rejected", 1, 100, "proof-v1.pdf").
 		AddRow(18, 2, 43, "Go Advanced", "Acme", "Programming", "intermediate", 20.0,
 			100, "Capstone", []byte(`["Module 1","Capstone"]`), "verified", time.Now(), 1, "proof.pdf")
 	mock.ExpectQuery(regexp.QuoteMeta(listQuery)).
@@ -202,7 +202,7 @@ func TestEnrollmentHistoryIsPaginatedAndScopedToAuthenticatedStudent(t *testing.
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body)
 	}
-	if !strings.Contains(response.Body.String(), `"status":"cancelled"`) ||
+	if !strings.Contains(response.Body.String(), `"status":"rejected"`) ||
 		!strings.Contains(response.Body.String(), `"completion_status":"completed"`) ||
 		!strings.Contains(response.Body.String(), `"progress_percent":100`) ||
 		!strings.Contains(response.Body.String(), `"total":7`) ||
@@ -250,8 +250,8 @@ func TestStudentCannotCompleteWithoutVerification(t *testing.T) {
 		authTestRouter(t, db), http.MethodPatch, "/api/enrollments/17/status",
 		`{"status":"verified"}`, issueRoleToken(t, db, models.RoleStudent),
 	)
-	if response.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409; body=%s", response.Code, response.Body)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body=%s", response.Code, response.Body)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)
@@ -275,23 +275,16 @@ func TestLegacyStatusEndpointCannotBypassVerificationAudit(t *testing.T) {
 }
 
 func TestEnrollmentStatusTransitionAndInternalErrors(t *testing.T) {
-	t.Run("student may cancel", func(t *testing.T) {
+	t.Run("student cannot set direct status", func(t *testing.T) {
 		db, mock := authTestDB(t)
 		expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "enrolled", 1, 0, nil))
-		mock.ExpectExec(regexp.QuoteMeta(`
-UPDATE certification_enrollments
-SET enrollment_status = ?, status = ?, verified_by = NULL, verified_at = NULL
-WHERE id = ? AND enrollment_status = ? AND status = ?`)).
-			WithArgs("cancelled", uint8(0), uint64(17), "enrolled", uint8(1)).
-			WillReturnResult(sqlmock.NewResult(0, 1))
-		expectEnrollmentByID(mock, 17, enrollmentRows(17, 2, 42, "cancelled", 0, 0, nil))
 
 		response := performJSONRequest(
 			authTestRouter(t, db), http.MethodPatch, "/api/enrollments/17/status",
-			`{"status":"cancelled"}`, issueRoleToken(t, db, models.RoleStudent),
+			`{"status":"in_progress"}`, issueRoleToken(t, db, models.RoleStudent),
 		)
-		if response.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body=%s", response.Code, response.Body)
+		if response.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403; body=%s", response.Code, response.Body)
 		}
 		if err := mock.ExpectationsWereMet(); err != nil {
 			t.Fatalf("unmet SQL expectations: %v", err)

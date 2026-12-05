@@ -21,6 +21,7 @@ import { MentorStudentDetailPage } from './pages/mentor/MentorStudentDetailPage'
 import { MentorVerificationCentrePage } from './pages/mentor/MentorVerificationCentrePage';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
 import { AdminCertificationsPage } from './pages/admin/AdminCertificationsPage';
+import { AdminEnrollmentsPage } from './pages/admin/AdminEnrollmentsPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminMentorsPage } from './pages/admin/AdminMentorsPage';
 
@@ -61,6 +62,7 @@ export default function App() {
               <Route path="/admin" element={<DashboardLayout />}>
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="certifications" element={<AdminCertificationsPage />} />
+                <Route path="enrollments" element={<AdminEnrollmentsPage />} />
                 <Route path="users" element={<AdminUsersPage />} />
                 <Route path="mentors" element={<AdminMentorsPage />} />
                 <Route path="verifications" element={<MentorVerificationCentrePage />} />

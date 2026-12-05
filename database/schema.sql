@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS certification_enrollments (
   user_id BIGINT UNSIGNED NOT NULL,
   progress_percent TINYINT UNSIGNED NOT NULL DEFAULT 0,
   current_module VARCHAR(255) NULL,
-  enrollment_status ENUM('enrolled', 'in_progress', 'pending_completion', 'submitted', 'verified', 'rejected', 'cancelled', 'withdrawn')
+  enrollment_status ENUM('enrolled', 'in_progress', 'submitted', 'verified', 'rejected')
     NOT NULL DEFAULT 'enrolled',
   proof_file VARCHAR(1024) NULL,
   completed_modules JSON NOT NULL DEFAULT (JSON_ARRAY()),
@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS certification_enrollments (
 CREATE TABLE IF NOT EXISTS certification_progress_logs (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   enrollment_id BIGINT UNSIGNED NOT NULL,
+  previous_progress TINYINT UNSIGNED NULL,
   progress_percent TINYINT UNSIGNED NOT NULL,
   current_module VARCHAR(255) NULL,
   completed_modules JSON NOT NULL DEFAULT (JSON_ARRAY()),
@@ -119,6 +120,7 @@ CREATE TABLE IF NOT EXISTS certification_progress_logs (
   PRIMARY KEY (id),
   KEY idx_progress_logs_enrollment_created (enrollment_id, created_at),
   KEY idx_progress_logs_created_by (created_by),
+  CONSTRAINT chk_progress_logs_previous CHECK (previous_progress IS NULL OR previous_progress BETWEEN 0 AND 100),
   CONSTRAINT chk_progress_logs_progress CHECK (progress_percent BETWEEN 0 AND 100),
   CONSTRAINT fk_progress_logs_enrollment
     FOREIGN KEY (enrollment_id) REFERENCES certification_enrollments (id)

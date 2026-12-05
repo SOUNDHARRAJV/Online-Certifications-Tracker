@@ -30,4 +30,10 @@ export const certificationsApi = {
       method: 'DELETE',
     });
   },
+  assignStudent(certificationId, userId) {
+    return apiRequest(`/certs/${certificationId}/enroll`, {
+      method: 'POST',
+      body: { user_id: Number(userId) },
+    });
+  },
 };
